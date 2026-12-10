@@ -173,7 +173,7 @@ pub(crate) fn checkbox_grid(ui: &mut Ui, items: &mut [(&str, &mut bool)], column
                     **value = !**value;
                     response.mark_changed();
                 }
-                let square = super::checks::box_at(ui, egui::pos2(rect.left() + t.space_14 / 2.0, rect.center().y));
+                let square = super::checks::box_at(ui, egui::pos2(rect.left() + super::checks::box_size() / 2.0, rect.center().y));
                 super::checks::paint_box(ui, square, &response, **value, false);
                 let translated = crate::i18n::tr_label(label);
                 let text = if translated == "Tangent Chain" { "Tangent chain" } else { translated };
@@ -197,7 +197,7 @@ pub(crate) fn options(ui: &mut Ui, id: &str, items: &mut [(&str, &mut bool)]) {
 pub(crate) fn checkbox_row(ui: &mut egui::Ui, key: &str, label: &str, on: bool) -> bool {
     let t = Tokens::get();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), t.control_height), egui::Sense::click());
-    let square = super::checks::box_at(ui, egui::pos2(rect.right() - t.space_14 / 2.0, rect.center().y));
+    let square = super::checks::box_at(ui, egui::pos2(rect.right() - super::checks::box_size() / 2.0, rect.center().y));
     if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, t.control_radius, t.hover);
     }
