@@ -114,6 +114,7 @@ pub(crate) fn theme_rail(ui: &mut Ui, tiles: impl FnOnce(&mut Ui), import: impl 
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
                 .show(ui, |ui| {
+                    crate::scenario::publish_rect("prefs:theme_rail", ui.clip_rect());
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = t.space_8;
                         tiles(ui);
