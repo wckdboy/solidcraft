@@ -109,10 +109,13 @@ on a shared device; the caller sets the flag from its own handler.
 
 ## Not yet
 
-- **Workspace UI:** the Render workspace has no final-mode selector and the desktop app does
-  not install the path tracer. Next step: build the executor on the app's wgpu device in
-  `crates/ui-egui/src/lib.rs` (where the CPU host is created) and add a mode/samples control
-  that saves `mode: final` in the setup; the MCP server's host likewise.
+- **Workspace UI:** the Render workspace's Render Image section offers **Path traced (GPU)**, with
+  **Samples per pixel** (128 to start), whenever the app's image host has a progressive final
+  executor: Preflight and Start then send `mode: final` with that `samples`. The choice isn't
+  saved in the render setup, so a document stays renderable where there is no GPU, and an
+  executor that is listed but unavailable shows its reason instead. The SolidCraft desktop app
+  and the MCP server don't install the path tracer yet (a host such as Trigon does); next is to
+  build it on the app's wgpu device in `crates/ui-egui/src/lib.rs`, where the CPU host is made.
 - **Progressive display:** jobs publish only the finished PNG. A viewport would read the
   accumulation buffer between samples.
 - **Denoiser**, **adaptive sampling**, **textures** (the [texture input](render-texture-input.md)
