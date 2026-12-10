@@ -1366,6 +1366,11 @@ pub(crate) fn pick_cached(app: &mut SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit
 /// What is under `pos`. Sketch points come from the active sketch only (from every shown sketch
 /// while a dialog input takes points, while idle, or while projecting), so sketch tools never get
 /// another sketch's local point and id. The 3D bridge snap asks for cross-sketch points explicitly with [`pick_3d`].
+/// How much farther from a fingertip than from a mouse pointer the pick still finds something
+/// ([`SolveApp::finger_pointer`]): 8 points become 16, about the half width of a fingertip's
+/// contact.
+const FINGER_REACH: f32 = 2.0;
+
 pub fn pick(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit> {
     pick_with_sketch_points(app, proj, pos, false)
 }
@@ -1439,6 +1444,9 @@ impl<T: PartialOrd + Copy> Near<T> {
 
 fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, all: bool) -> Vec<Hit> {
     let s = &app.session;
+    // How far from the pointer a point, curve, edge or axis still counts: a fingertip covers far
+    // more of the screen than a mouse's hot spot.
+    let finger_reach = if app.finger_pointer { FINGER_REACH } else { 1.0 };
     let st = crate::open_meshing::shown_world(app);
     let bounds = body_bounds(app, &st);
     let mut hits = Vec::new();
@@ -1463,7 +1471,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
             }
             if let Some(sp) = proj.to_screen(ss.plane.to_world(p.pos)) {
                 let dd = sp.distance(pos) - if s.active_sketch == Some(sid) { 2.0 } else { 0.0 };
-                if dd < 8.0 && best.wants(dd) {
+                if dd < 8.0 * finger_reach && best.wants(dd) {
                     best.offer(dd, Hit::SketchPoint { sketch: sid, id: p.id.clone(), at: p.pos });
                 }
             }
@@ -1484,7 +1492,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
                 let pts: Vec<Pos2> = part.iter().filter_map(|q| proj.to_screen(*q)).collect();
                 for w in pts.windows(2) {
                     let dd = seg_dist(pos, w[0], w[1]) - bonus;
-                    if dd < 6.0 && bestc.wants(dd) {
+                    if dd < 6.0 * finger_reach && bestc.wants(dd) {
                         bestc.offer(dd, Hit::SketchCurve { sketch: sid, id: c.id.clone(), straight });
                     }
                 }
@@ -1495,7 +1503,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
             let pts: Vec<Pos2> = w.pts.iter().filter_map(|q| proj.to_screen(*q)).collect();
             for seg in pts.windows(2) {
                 let dd = seg_dist(pos, seg[0], seg[1]) - bonus;
-                if dd < 6.0 && bestc.wants(dd) {
+                if dd < 6.0 * finger_reach && bestc.wants(dd) {
                     bestc.offer(dd, Hit::SketchCurve { sketch: sid, id: w.id.clone(), straight: false });
                 }
             }
@@ -1539,8 +1547,9 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
     // Wireframe draws no faces, so nothing hides an edge or a vertex.
     let wireframe = app.ui.visual_style == 2;
     let visible = |p: Vec3| wireframe || bestf.as_ref().is_none_or(|(t, _)| (p - o).dot(d) <= *t + slack);
-    // Vertices (edge end points) and edges, within 7 and 6 points of the cursor.
-    let reach = crate::pick_index::reach(proj, pos, 8.0);
+    // Vertices (edge end points) and edges, within 7 and 6 points of the cursor (twice that of a
+    // fingertip): the index looks a little farther than either.
+    let reach = crate::pick_index::reach(proj, pos, 8.0 * finger_reach);
     let mut bestv = Near::new(all);
     let mut beste = Near::new(all);
     for (i, b) in st.bodies.iter().enumerate() {
@@ -1549,7 +1558,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
         }
         // Only bodies whose outline on screen is near the cursor can have an edge under it.
         if let Some((_, bb)) = bounds.get(i)
-            && screen_box(proj, bb, 8.0).is_some_and(|r| !r.contains(pos))
+            && screen_box(proj, bb, 8.0 * finger_reach).is_some_and(|r| !r.contains(pos))
         {
             continue;
         }
@@ -1572,7 +1581,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
                 for v in [e.first(), e.last()].into_iter().flatten().map(|v| at(*v)) {
                     if let Some(sp) = proj.to_screen(v) {
                         let dd = sp.distance(pos);
-                        if dd < 7.0 && visible(v) && bestv.wants(dd) {
+                        if dd < 7.0 * finger_reach && visible(v) && bestv.wants(dd) {
                             bestv.offer(dd, Hit::Vertex { body: b.name.clone(), point: v });
                         }
                     }
@@ -1583,7 +1592,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
             let dd = seg_dist(pos, a, c);
             // Visible where the cursor is: the edge's point under the cursor, not an end or
             // the middle, which can lie deeper than the face the cursor is on.
-            if dd < 6.0 && beste.wants(dd) && visible(ray_segment_closest(o, d, p0, p1)) {
+            if dd < 6.0 * finger_reach && beste.wants(dd) && visible(ray_segment_closest(o, d, p0, p1)) {
                 beste.offer(dd, Hit::Edge { body: b.name.clone(), index: ei, mid: at(polyline_mid(e)) });
             }
         }
@@ -1594,7 +1603,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
         && let Some(sp) = proj.to_screen(Vec3::ZERO)
     {
         let dd = sp.distance(pos);
-        if dd < 7.0 && bestv.wants(dd) {
+        if dd < 7.0 * finger_reach && bestv.wants(dd) {
             bestv.offer(dd, Hit::Vertex { body: String::new(), point: Vec3::ZERO });
         }
     }
@@ -1606,7 +1615,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
     for (name, dir) in origin_axes(app) {
         if let (Some(a), Some(b)) = (proj.to_screen(Vec3::ZERO), proj.to_screen(dir * (size * AXIS_LEN))) {
             let dd = seg_dist(pos, a, b);
-            if dd < 5.0 && besta.wants(dd) {
+            if dd < 5.0 * finger_reach && besta.wants(dd) {
                 besta.offer(dd, Hit::Axis { name: name.into() });
             }
         }
@@ -1615,7 +1624,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, other_sketch_points: bool, 
     for (name, a, b) in construction_axis_segments(app) {
         if let (Some(a), Some(b)) = (proj.to_screen(a), proj.to_screen(b)) {
             let dd = seg_dist(pos, a, b);
-            if dd < 5.0 && besta.wants(dd) {
+            if dd < 5.0 * finger_reach && besta.wants(dd) {
                 besta.offer(dd, Hit::Axis { name });
             }
         }
@@ -5630,6 +5639,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A fingertip reaches farther than a mouse's hot spot: a sketch point 12 points from the
+    /// touch is found for a finger and not for a mouse.
+    #[test]
+    fn a_finger_picks_from_farther_than_a_mouse() {
+        let ctx = crate::fonts::test_context();
+        let mut app = hover_app(false);
+        app.ui.show_origin = false;
+        hover_frame(&mut app, &ctx, vec![]);
+        let proj = projection(&app, app.viewport.rect.unwrap());
+        let at = proj.to_screen(Vec3::ZERO).unwrap() + vec2(12.0, 0.0);
+        let point = |app: &SolveApp| pick(app, &proj, at).iter().any(|h| matches!(h, Hit::SketchPoint { .. }));
+        assert!(!point(&app), "12 points is past a mouse's reach");
+        app.finger_pointer = true;
+        assert!(point(&app), "and within a fingertip's");
+    }
+
+    /// The same for a body's edge: the pick index's own search reaches as far as the fingertip.
+    #[test]
+    fn a_finger_picks_an_edge_from_farther_than_a_mouse() {
+        let ctx = crate::fonts::test_context();
+        let mut s = solidcraft_engine::Session::default();
+        s.execute("solid.box", &json!({"length": 40, "width": 40, "height": 40})).unwrap();
+        let mut app = SolveApp::new(s, crate::Services::default());
+        app.ui.show_origin = false;
+        hover_frame(&mut app, &ctx, vec![]);
+        let proj = projection(&app, app.viewport.rect.unwrap());
+        // Beside the box's silhouette, off the box: past the corner where two of its edges meet.
+        let corner = proj.to_screen(Vec3::new(40.0, 0.0, 0.0)).unwrap();
+        let center = proj.to_screen(Vec3::new(20.0, 20.0, 20.0)).unwrap();
+        let at = corner + (corner - center).normalized() * 12.0;
+        let edge = |app: &SolveApp| pick(app, &proj, at).iter().any(|h| matches!(h, Hit::Edge { .. } | Hit::Vertex { .. }));
+        assert!(!edge(&app), "12 points past the corner is out of a mouse's reach");
+        app.finger_pointer = true;
+        assert!(edge(&app), "and within a fingertip's");
     }
 
     #[test]
