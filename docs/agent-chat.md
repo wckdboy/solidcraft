@@ -221,26 +221,26 @@ Security:
 - It can do everything a conversation does: stream text and thoughts, report tool calls and its
   plan, ask its own permission questions, offer its modes and models, and ask to sign in with its
   own methods.
-- **It gets no SolidCraft tools yet.** A local agent reaches the design through the
-  `solidcraft-app` MCP server, which is `solidcraft-cli mcp --connect` started *on this computer*
-  against the chat's control endpoint on a local port. A remote agent can't start that program and
-  can't reach that port, so its session gets `mcpServers: []`, and its system note says that the
-  design tools are not available. It can't read or change the open design; it answers with text.
+- **It gets SolidCraft's tools when it takes MCP over ACP** (ACP RFD `mcp-over-acp`): when its
+  `initialize` answer has `agentCapabilities.mcpCapabilities.acp`, its session's `mcpServers`
+  names `{"type": "acp", "name": "solidcraft-app", "serverId": …}`, and each `mcp/message` request
+  it sends on the connection runs on the same MCP server a local agent gets, inside SolidCraft
+  (`agent_chat/in_app.rs`): same tools, gate, limits and approvals, and nothing listens on the
+  network. The answer carries the MCP outcome as the RFD says (`{"result": …}` or `{"error": …}`).
+  An agent that doesn't take MCP over ACP gets `mcpServers: []` and a system note that the design
+  tools aren't available: it answers with text. (A local agent's tools come from
+  `solidcraft-cli mcp --connect`, started on this computer, which a remote agent can't do.)
 - Its session's `cwd` is SolidCraft's own empty working folder on this device, as for a local
   agent; a remote agent should treat it as a hint and use a workspace of its own.
 
-Follow-up (not built): offering the design tools to a remote agent. The contract it would follow:
+How the design tools reach each kind of agent:
 
-1. SolidCraft serves the same MCP tools (`list_commands`, `batch`, `execute`, `inspect_design`,
-   `measure`, `screenshot`, `set_parameter`, `undo`, …) through the chat's own gate, limits and
-   approvals, exactly as for a local agent.
-2. Transport, preferred: MCP over the same WebSocket, so nothing new listens on the network. The
-   session's `mcpServers` names one server `solidcraft-app` of a type the agent advertises in
-   `agentCapabilities` (an "MCP over ACP" transport), and MCP's JSON-RPC messages travel as ACP
-   requests and notifications between agent and client on the open connection.
-3. Alternative: ACP's `http` MCP server type (when the agent advertises
-   `mcpCapabilities.http`), pointing at an MCP endpoint SolidCraft serves. That needs a listener
-   reachable from the agent, TLS and per-session credentials, so it is the second choice.
+1. A local coding agent: the `solidcraft-app` MCP server, `solidcraft-cli mcp --connect` started
+   against the chat's control endpoint on a local port.
+2. A remote agent that takes MCP over ACP: the same server, inside SolidCraft, over the agent's own
+   WebSocket (see above).
+3. Not built: ACP's `http` MCP server type for a remote agent without MCP over ACP. That needs a
+   listener reachable from the agent, TLS and per-session credentials.
 4. A model API (OpenAI-compatible) needs none of this: its tool loop runs in SolidCraft. Where
    `solidcraft-cli` can't be started (the iPad), or isn't found, the same MCP server runs on a
    thread of the app instead (`agent_chat/in_app.rs`), and its calls go straight into the chat's
@@ -253,7 +253,7 @@ iPadOS doesn't let an app start other programs. There:
 - agents found on the computer (Claude Code, Codex, …) and **Custom command** agents aren't
   offered, nothing is looked for, and the panel and the AI page say why;
 - **Remote agent** and **OpenAI-compatible API** work as on the desktop: a model API with the
-  design tools (run in the app, see above), a remote agent without them for now. Agents added as commands on a desktop stay in the settings, hidden.
+  design tools (run in the app, see above), a remote agent with them when it takes MCP over ACP. Agents added as commands on a desktop stay in the settings, hidden.
 
 ## Signing in
 

@@ -1622,7 +1622,7 @@
   "ui.ai_preset": "预设",
   "ui.ai_remote_closed": "远程智能体关闭了连接",
   "ui.ai_remote_not_ws": "{place} 返回了 HTTP {status}，而不是打开 WebSocket。请检查 URL。",
-  "ui.ai_remote_note": "在另一台计算机或服务器上、通过 WebSocket 使用 Agent Client Protocol 的智能体。建议使用 wss://：ws:// 不加密。令牌保存在系统钥匙串中，只会通过 wss:// 发送或发送到本机。远程智能体暂时无法使用 SolidCraft 的设计工具。",
+  "ui.ai_remote_note": "在另一台计算机或服务器上、通过 WebSocket 使用 Agent Client Protocol 的智能体。建议使用 wss://：ws:// 不加密。令牌保存在系统钥匙串中，只会通过 wss:// 发送或发送到本机。若支持 MCP over ACP（mcpCapabilities.acp），即可使用 SolidCraft 的设计工具；否则只以文字回答。",
   "ui.ai_remote_refused": "{place} 拒绝了连接（HTTP {status}）：请检查令牌。",
   "ui.ai_remote_too_big": "远程智能体发送了超过 8 MB 的消息，连接已关闭。",
   "ui.ai_remote_url": "WebSocket URL",

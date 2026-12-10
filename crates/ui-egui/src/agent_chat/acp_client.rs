@@ -45,6 +45,11 @@ pub struct AcpBackend {
     permissions: HashMap<u64, Value>,
     next_key: u64,
     exited: bool,
+    /// Where the design tools' calls go (the chat's endpoint channel), and how to wake the window:
+    /// for a remote agent that takes MCP over ACP.
+    tools: Option<(std::sync::mpsc::Sender<crate::ControlRequest>, std::sync::Arc<dyn Fn() + Send + Sync>)>,
+    /// The design tools offered over the ACP connection, once the agent said it takes them.
+    acp_tools: Option<super::in_app::AcpTools>,
 }
 
 impl AcpBackend {
@@ -54,18 +59,28 @@ impl AcpBackend {
             return Err(crate::i18n::tr("ui.agent_chat_no_programs").to_string());
         }
         let proc = AgentProcess::spawn(argv, &ctx.cwd, ENV_REMOVE, ctx.wake)?;
-        Ok(AcpBackend::over(Box::new(proc), ctx.cwd, ctx.bridge, false))
+        Ok(AcpBackend::over(Box::new(proc), ctx.cwd, ctx.bridge, false, None))
     }
 
     /// Connect to a remote agent at `endpoint` (`token`: sent as a bearer token in the handshake)
-    /// and say hello. It gets no MCP server: SolidCraft's bridge is a program on this computer,
-    /// which a remote agent can't start (docs/agent-chat.md, "Remote agent").
+    /// and say hello. SolidCraft's bridge is a program on this computer, which a remote agent can't
+    /// start; an agent that takes MCP over ACP gets the same tools over the connection instead
+    /// (docs/agent-chat.md, "Remote agent").
     pub fn start_remote(endpoint: &WsEndpoint, token: Option<&str>, ctx: StartContext) -> Result<AcpBackend, String> {
-        let link = WsTransport::connect(endpoint, token, ctx.wake)?;
-        Ok(AcpBackend::over(Box::new(link), ctx.cwd, None, true))
+        let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::from(ctx.wake);
+        let w = wake.clone();
+        let link = WsTransport::connect(endpoint, token, Box::new(move || w()))?;
+        let tools = ctx.tools.map(|t| (t, wake));
+        Ok(AcpBackend::over(Box::new(link), ctx.cwd, None, true, tools))
     }
 
-    fn over(proc: Box<dyn Transport>, cwd: std::path::PathBuf, bridge: Option<acp::McpBridge>, remote: bool) -> AcpBackend {
+    fn over(
+        proc: Box<dyn Transport>,
+        cwd: std::path::PathBuf,
+        bridge: Option<acp::McpBridge>,
+        remote: bool,
+        tools: Option<(std::sync::mpsc::Sender<crate::ControlRequest>, std::sync::Arc<dyn Fn() + Send + Sync>)>,
+    ) -> AcpBackend {
         let mut b = AcpBackend {
             proc,
             cwd,
@@ -81,6 +96,8 @@ impl AcpBackend {
             permissions: HashMap::new(),
             next_key: 0,
             exited: false,
+            tools,
+            acp_tools: None,
         };
         b.request(Pending::Initialize, "initialize", acp::initialize_params(env!("CARGO_PKG_VERSION")));
         b
@@ -94,7 +111,12 @@ impl AcpBackend {
 
     fn new_session(&mut self) {
         let mut params = acp::session_new_params(&self.cwd, self.bridge.as_ref());
-        if self.remote
+        if let Some(t) = &self.acp_tools {
+            // The design tools over the connection: the usual note about them stands.
+            if let Some(servers) = params.get_mut("mcpServers").and_then(Value::as_array_mut) {
+                servers.push(acp::acp_mcp_server(&t.server_id));
+            }
+        } else if self.remote
             && let Some(note) = params.pointer_mut("/_meta/systemPrompt/append")
         {
             *note = Value::from(acp::REMOTE_NOTE);
@@ -112,6 +134,14 @@ impl AcpBackend {
                         self.images = acp::takes_images(&v);
                         self.documents = acp::takes_documents(&v);
                         self.auth = acp::auth_methods(&v);
+                        if self.remote
+                            && self.acp_tools.is_none()
+                            && acp::takes_acp_mcp(&v)
+                            && let Some((tools, wake)) = self.tools.clone()
+                        {
+                            let id = format!("{}:{:x}", acp::BRIDGE_NAME, crate::now_ms() as u64);
+                            self.acp_tools = Some(super::in_app::AcpTools::start(tools, wake, id));
+                        }
                         self.new_session();
                     }
                     (Pending::SessionNew, Ok(v)) => match v.get("sessionId").and_then(Value::as_str) {
@@ -163,6 +193,18 @@ impl AcpBackend {
             Incoming::AuthStatus(s) => out.push(Event::AuthStatus(s)),
             Incoming::ModeChanged(m) => out.push(Event::Modes { current: m, available: Vec::new() }),
             Incoming::ModelChanged(m) => out.push(Event::Models { current: m, available: Vec::new() }),
+            Incoming::Mcp { rpc, params } => match self.acp_tools.as_mut() {
+                Some(t) => {
+                    if let Some(reply) = t.message(rpc, &params) {
+                        self.proc.send(&reply);
+                    }
+                }
+                None => {
+                    if let Some(rpc) = rpc {
+                        self.proc.send(&acp::reply_error(rpc, super::in_app::UNKNOWN_SERVER, "SolidCraft offered no MCP server on this connection"));
+                    }
+                }
+            },
             Incoming::Unsupported { rpc, method } => {
                 self.proc.send(&acp::reply_error(rpc, acp::METHOD_NOT_FOUND, &format!("SolidCraft does not serve `{method}`")));
             }
@@ -192,6 +234,12 @@ impl ChatBackend for AcpBackend {
                     break;
                 }
                 Err(_) => break,
+            }
+        }
+        // Tool calls the design tools have answered go back to the agent.
+        if let Some(t) = self.acp_tools.as_mut() {
+            for reply in t.poll() {
+                self.proc.send(&reply);
             }
         }
         out
@@ -248,6 +296,9 @@ impl ChatBackend for AcpBackend {
     }
 
     fn shutdown(&mut self, wait: bool) {
+        if let Some(t) = self.acp_tools.as_mut() {
+            t.shutdown();
+        }
         self.proc.shutdown(wait);
     }
 }
