@@ -559,7 +559,7 @@ impl Tokens {
         if is_touch() { t.touch() } else { t }
     }
 
-    /// These tokens sized for touch: controls at least [`TOUCH_TARGET`] tall, roomier spacing and
+    /// These tokens sized for touch: controls at least [`TOUCH_TARGET`] tall, roomier forms and
     /// slightly larger reading text. Colours are untouched; the viewport keeps its own scale.
     pub fn touch(self) -> Tokens {
         let mut t = self;
@@ -578,9 +578,8 @@ impl Tokens {
         t.file_back_height = at_least(t.file_back_height, TOUCH_TARGET);
         t.file_nav_height = at_least(t.file_nav_height, TOUCH_TARGET + 4.0);
         t.file_recent_height = at_least(t.file_recent_height, TOUCH_TARGET + 8.0);
-        for s in [&mut t.space_2, &mut t.space_3, &mut t.space_4, &mut t.space_6, &mut t.space_8, &mut t.space_10, &mut t.space_12] {
-            *s *= 1.35;
-        }
+        // The space tokens stay: the ribbon fits its buttons with them, and taller controls
+        // already part rows enough for a fingertip.
         // Reading text only: ribbon labels (font_label) and buttons keep their size, so they don't wrap or
         // truncate (their buttons are already a fingertip wide).
         for f in [&mut t.font_small, &mut t.font_caption, &mut t.font_body, &mut t.font_panel] {
