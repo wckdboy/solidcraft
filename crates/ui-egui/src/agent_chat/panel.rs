@@ -1338,7 +1338,9 @@ fn conversation(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     if app.agent_chat.items.is_empty() && app.agent_chat.pending.is_empty() {
         if agents::entries(app).is_empty() && app.agent_chat.detecting.is_none() {
-            ui_kit::assistant_empty(ui, tr("ui.agent_chat_setup_title"), tr("ui.agent_chat_setup_body"), |ui| {
+            // Where programs can't start (iPadOS), only remote agents and model APIs can be set up.
+            let body = if agents::CAN_START_PROGRAMS { "ui.agent_chat_setup_body" } else { "ui.agent_chat_setup_body_remote" };
+            ui_kit::assistant_empty(ui, tr("ui.agent_chat_setup_title"), tr(body), |ui| {
                 if ui_kit::primary_button(ui, tr("ui.agent_chat_open_settings")).clicked() {
                     crate::prefs::open_at(app, crate::prefs::PAGE_AI);
                 }

@@ -1539,6 +1539,7 @@
   "ui.agent_chat_send_now": "今すぐ送信",
   "ui.agent_chat_send_now_tip": "エージェントの現在のステップを止めて、これを次に送信します（Ctrl+Enter）",
   "ui.agent_chat_setup_body": "SolidCraft は、このコンピューターにインストールされたコーディングエージェントと連携します。「環境設定 › AI」で選択してください。",
+  "ui.agent_chat_setup_body_remote": "SolidCraft はコーディングエージェントと連携します。このデバイスではプログラムを起動できないため、「環境設定 › アシスタント」でリモートエージェント（Mac やサーバー上で動作するもの）またはモデル API を追加してください。",
   "ui.agent_chat_setup_title": "アシスタントを設定",
   "ui.agent_chat_side": "エージェントチャットの位置",
   "ui.agent_chat_signed_in": "サインイン済み",

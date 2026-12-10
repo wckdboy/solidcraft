@@ -1539,6 +1539,7 @@
   "ui.agent_chat_send_now": "立即发送",
   "ui.agent_chat_send_now_tip": "停止智能体当前的步骤，并接着发送这条消息（Ctrl+Enter）",
   "ui.agent_chat_setup_body": "SolidCraft 会与安装在此计算机上的编程代理通信。请在“首选项 › AI”中选择一个。",
+  "ui.agent_chat_setup_body_remote": "SolidCraft 会与编程代理通信。此设备无法启动程序：请在“首选项 › 助手”中添加远程代理（运行在 Mac 或服务器上）或模型 API。",
   "ui.agent_chat_setup_title": "设置助手",
   "ui.agent_chat_side": "智能体聊天位置",
   "ui.agent_chat_signed_in": "已登录",
