@@ -33,6 +33,8 @@ pub struct Brand {
     pub urls: Urls,
     /// Features a host may switch off.
     pub features: Features,
+    /// The version the application bar shows; `None`: SolidCraft's own.
+    pub version: Option<String>,
 }
 
 impl Default for Brand {
@@ -44,11 +46,17 @@ impl Default for Brand {
             mark_colors: None,
             urls: Urls::default(),
             features: Features::default(),
+            version: None,
         }
     }
 }
 
 impl Brand {
+    /// The version the application bar shows: the host's, else SolidCraft's.
+    pub fn shown_version(&self) -> &str {
+        self.version.as_deref().unwrap_or(crate::update::current_version())
+    }
+
     /// SolidCraft's own name: catalog messages and texts are shown as they are written.
     pub fn is_default_name(&self) -> bool {
         self.name == SOLIDCRAFT
@@ -161,6 +169,14 @@ mod tests {
         assert_eq!(b.features, Features { update_check: true, one_click_updates: true, report_bug: true });
         assert!(b.is_default_name());
         assert_eq!(b.named("About SolidCraft"), "About SolidCraft");
+        assert_eq!(b.version, None);
+        assert_eq!(b.shown_version(), crate::update::current_version());
+    }
+
+    #[test]
+    fn a_host_version_replaces_solidcrafts_on_the_application_bar() {
+        let b = Brand { version: Some("0.1.0".into()), ..Brand::default() };
+        assert_eq!(b.shown_version(), "0.1.0");
     }
 
     #[test]

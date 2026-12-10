@@ -21,6 +21,7 @@ let brand = Brand {
     },
     // A host that updates itself (an App Store build) turns SolidCraft's updater off.
     features: Features { update_check: false, one_click_updates: false, report_bug: true },
+    version: Some("1.2.0".into()), // the application bar's version; None: SolidCraft's
 };
 let app = SolveApp::new(session, services).with_brand(brand);
 ```
@@ -35,7 +36,9 @@ one. `SolveApp::set_brand` changes it later (from the next frame), and `SolveApp
   saying "SolidCraft"; while a frame is drawn, each catalog message is shown with the brand's name in
   its place. Translators need do nothing for a brand.
 - **The application bar**: `logo` (`Logo::Mark`, SolidCraft's mark in `mark_colors` or the theme's
-  `logo` colours; `Logo::Image`, the host's picture; `Logo::None`) and `short_name`.
+  `logo` colours; `Logo::Image`, the host's picture; `Logo::None`) and `short_name`, and the
+  version at its right (`version`, else SolidCraft's). About and diagnostics keep SolidCraft's
+  version and build: they describe the engine.
 - **Web addresses**: Help › Documentation opens `urls.docs`; Report a bug opens `urls.report_bug`
   with `?title=…&body=…` (a GitHub-style new-issue form); update checks read
   `urls.releases.latest_api` (a GitHub `releases/latest` answer), accept only pages and downloads
