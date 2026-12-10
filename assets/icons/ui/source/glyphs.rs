@@ -102,6 +102,11 @@ pub(crate) fn brand_mark(p: &egui::Painter, c: Pos2) {
     brand_mark_styled(p, c, 20.0, crate::theme::Tokens::get().logo, true);
 }
 
+/// The same mark in a host brand's own colours (light, mid and dark faces, and its edge).
+pub(crate) fn brand_mark_colored(p: &egui::Painter, c: Pos2, colours: [Color32; 4]) {
+    brand_mark_styled(p, c, 20.0, colours, true);
+}
+
 /// The same original mark as a single quiet silhouette, without face seams or outlines.
 pub(crate) fn brand_mark_silhouette(p: &egui::Painter, c: Pos2, height: f32, ink: Color32) {
     brand_mark_styled(p, c, height, [ink; 4], false);

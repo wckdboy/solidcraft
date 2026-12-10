@@ -63,6 +63,7 @@ pub(super) fn interface(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
                         labels: app.preferences.ribbon_labels,
                         history: if app.preferences.timeline_left { if app.preferences.timeline_under_browser { 2 } else { 1 } } else { 0 },
                         translucent: app.preferences.browser_float,
+                        mark: app.brand().logo == crate::brand::Logo::Mark,
                     }
                 })
             },

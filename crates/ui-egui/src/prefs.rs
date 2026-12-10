@@ -1334,8 +1334,11 @@ fn calibrations_that_read<'de, D: serde::Deserializer<'de>>(
 /// the imported ones.
 fn theme_choices(app: &SolveApp) -> Vec<(String, String)> {
     let modes = THEMES.iter().map(|(id, label)| ((*id).to_string(), crate::i18n::tr_label(label).to_string()));
-    let files = crate::theme_files::builtin().iter().chain(&app.preferences.custom_themes).map(|t| (t.id.clone(), t.name.clone()));
-    modes.chain(files).collect()
+    // A built-in theme named after the product ("SolidCraft 95") takes the brand's name; an
+    // imported theme keeps the name it was given.
+    let builtin = crate::theme_files::builtin().iter().map(|t| (t.id.clone(), app.brand().named(&t.name)));
+    let custom = app.preferences.custom_themes.iter().map(|t| (t.id.clone(), t.name.clone()));
+    modes.chain(builtin).chain(custom).collect()
 }
 
 /// Turn a theme on (a mode or a theme file's id); dark follows it.

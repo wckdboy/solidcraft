@@ -33,12 +33,19 @@ pub const RELEASES_PAGE: &str = "https://github.com/bherbruck/solidcraft/release
 /// Release pages and assets must be on GitHub, under this repository. The repository is moving
 /// to the `tangency-labs` organisation, so releases may name either owner (the API request stays
 /// on the old name, which GitHub redirects after a transfer).
-const RELEASE_PREFIXES: [&str; 2] = ["https://github.com/bherbruck/solidcraft/releases/", "https://github.com/tangency-labs/solidcraft/releases/"];
+pub const RELEASE_PREFIXES: [&str; 2] =
+    ["https://github.com/bherbruck/solidcraft/releases/", "https://github.com/tangency-labs/solidcraft/releases/"];
 
 /// A release page or asset URL: github.com, one of the two owners, exactly `solidcraft`, then
 /// `/releases/` (the trailing slash rules out look-alike names such as `solidcraft-evil`).
+#[cfg(test)]
 fn is_release_url(url: &str) -> bool {
-    RELEASE_PREFIXES.iter().any(|p| url.starts_with(p))
+    is_release_url_in(url, &RELEASE_PREFIXES)
+}
+
+/// A release page or asset URL of a feed with these prefixes (an empty prefix allows nothing).
+fn is_release_url_in(url: &str, prefixes: &[impl AsRef<str>]) -> bool {
+    prefixes.iter().map(AsRef::as_ref).any(|p| !p.is_empty() && url.starts_with(p))
 }
 
 /// While the app stays open, automatic checks run once a day (every start checks too).
@@ -370,6 +377,13 @@ impl Release {
     /// A `releases/latest` answer. Drafts and prereleases are refused (GitHub never returns them
     /// there, but the answer comes from the network).
     pub fn parse(json: &[u8]) -> Result<Release, FetchError> {
+        Release::parse_from(json, &crate::brand::ReleaseFeed::default(), crate::brand::SOLIDCRAFT)
+    }
+
+    /// [`Release::parse`] for a brand's release feed: its pages and assets must be under one of
+    /// `feed.prefixes`, and an unnamed release is called "`product` `tag`".
+    pub fn parse_from(json: &[u8], feed: &crate::brand::ReleaseFeed, product: &str) -> Result<Release, FetchError> {
+        let is_release_url = |url: &str| is_release_url_in(url, &feed.prefixes);
         let v: Value = serde_json::from_slice(json).map_err(|e| FetchError::Failed(format!("unexpected answer from GitHub: {e}")))?;
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         if v.get("draft").and_then(Value::as_bool).unwrap_or(false) || v.get("prerelease").and_then(Value::as_bool).unwrap_or(false) {
@@ -388,7 +402,7 @@ impl Release {
             notes.truncate(cut);
             notes.push_str("\n\n…");
         }
-        let page = Some(s("html_url")).filter(|u| is_release_url(u)).unwrap_or_else(|| RELEASES_PAGE.to_string());
+        let page = Some(s("html_url")).filter(|u| is_release_url(u)).unwrap_or_else(|| feed.page.clone());
         let assets = v
             .get("assets")
             .and_then(Value::as_array)
@@ -401,13 +415,7 @@ impl Release {
                 is_release_url(&url).then(|| Asset { name, url, size: a.get("size").and_then(Value::as_u64).unwrap_or(0) })
             })
             .collect();
-        Ok(Release {
-            name: Some(s("name")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("SolidCraft {tag}")),
-            tag,
-            notes,
-            page,
-            assets,
-        })
+        Ok(Release { name: Some(s("name")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("{product} {tag}")), tag, notes, page, assets })
     }
 
     /// The version without the `v`.
@@ -546,13 +554,18 @@ impl Updater {
 
 /// The Update button shows.
 pub fn offered(app: &SolveApp) -> Option<&Release> {
+    if !app.brand().features.update_check {
+        return None;
+    }
     let r = app.updater.release.as_ref()?;
     app.preferences.update.offers(r, current_version(), unix_now()).then_some(r)
 }
 
 /// Checks may run here: a release build with the host's HTTP client, or a test feed.
 pub fn available(app: &mut SolveApp) -> bool {
-    !app.updater.off && (app.updater.feed.is_some() || (app.services.http_get.is_some() && app.updater.kind().checks()))
+    app.brand().features.update_check
+        && !app.updater.off
+        && (app.updater.feed.is_some() || (app.services.http_get.is_some() && app.updater.kind().checks()))
 }
 
 /// Per frame: the first frame of each launch starts an automatic check, the open app checks
@@ -605,13 +618,15 @@ fn start(app: &mut SolveApp, ctx: &egui::Context, manual: bool) {
     app.updater.rx = Some((rx, manual));
     let feed = app.updater.feed.clone();
     let http = app.services.http_get.clone();
+    let releases = app.brand().urls.releases.clone();
+    let product = app.brand().name.clone();
     let fetch = move || -> Result<Release, FetchError> {
         let body = match (&feed, &http) {
             (Some(path), _) => std::fs::read(path).map_err(|e| FetchError::Failed(format!("{}: {e}", path.display())))?,
-            (None, Some(get)) => get(LATEST_API)?,
+            (None, Some(get)) => get(&releases.latest_api)?,
             (None, None) => return Err(FetchError::Failed("no network client".into())),
         };
-        Release::parse(&body)
+        Release::parse_from(&body, &releases, &product)
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -666,7 +681,7 @@ fn poll(app: &mut SolveApp) {
 
 /// How this installation updates in place, when the host can download (None: Download only).
 pub fn install_method(app: &mut SolveApp) -> Option<install::Method> {
-    if app.services.http_get.is_none() || app.services.http_download.is_none() {
+    if !app.brand().features.one_click_updates || app.services.http_get.is_none() || app.services.http_download.is_none() {
         return None;
     }
     #[cfg(not(target_arch = "wasm32"))]

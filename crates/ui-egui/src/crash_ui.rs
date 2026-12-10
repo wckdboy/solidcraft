@@ -76,6 +76,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     let mut report: Option<String> = None;
     let mut delete: Option<Option<String>> = None;
+    let reporting = app.brand().features.report_bug;
     let (closed, action) = ui_kit::Window::new(egui::Id::new("sc_crash_reports"), "bug_report", crate::i18n::tr_label("Crash Reports"))
         .cards(2.0)
         .actions("", crate::i18n::tr("ui.close"), None)
@@ -118,7 +119,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                     ui_kit::icon_label_button(ui, crate::i18n::tr("crash.copy_path"), "copy", true, false)
                                         .clicked()
                                         .then(|| ctx.copy_text(r.path.clone()));
-                                    if ui_kit::icon_label_button(ui, crate::i18n::tr("crash.report"), "bug_report", true, false).clicked() {
+                                    if reporting
+                                        && ui_kit::icon_label_button(ui, crate::i18n::tr("crash.report"), "bug_report", true, false).clicked()
+                                    {
                                         report = Some(r.id.clone());
                                     }
                                 });
