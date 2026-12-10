@@ -661,7 +661,9 @@ fn file_menu(app: &mut SolveApp, ctx: &egui::Context) {
                     app.keymap.read_only = false;
                     close = true;
                 }
-                if item(ui, app.tr("ui.quit"), "", "close") {
+                // iPadOS apps don't quit themselves: the host can't close the window, and the
+                // quit flow's "Don't Save" would mark designs saved while they stay open.
+                if !cfg!(target_os = "ios") && item(ui, app.tr("ui.quit"), "", "close") {
                     crate::documents::request_quit(app);
                     close = true;
                 }
