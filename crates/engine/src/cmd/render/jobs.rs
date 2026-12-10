@@ -4,8 +4,11 @@ use serde_json::{Value, json};
 use solidcraft_doc::render_settings::RenderSetup;
 use solidcraft_render::{
     RenderOperation, RenderRequest,
-    job::{ImageRequest, JobId},
+    job::{CpuHost, ImageRequest, JobId},
 };
+
+/// Largest per-job sample count a caller may request.
+const MAX_SAMPLES: u32 = 65_536;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -14,6 +17,9 @@ struct Start {
     settings: Option<RenderSetup>,
     transparent_background: bool,
     replace: bool,
+    /// Samples per pixel for a progressive executor (runtime only, never saved). Requesting a
+    /// count requires the `progressive` feature, so a single-pass executor is never chosen.
+    samples: Option<u32>,
 }
 
 fn prepare(s: &Session, params: &Value, command: &str) -> Result<(Start, solidcraft_render::ProductScene, ImageRequest, Value)> {
@@ -36,9 +42,21 @@ fn prepare(s: &Session, params: &Value, command: &str) -> Result<(Start, solidcr
         settings
     };
     settings.validate().map_err(|e| bad(command, e.to_string()))?;
-    if settings.exposure_ev != 0.0 || settings.environment_rotation != 0.0 || settings.environment_intensity != 1.0 {
-        return Err(bad(command, "exposure and environment controls are not supported by the R4a CPU image executor"));
+    if input.samples.is_some_and(|n| !(1..=MAX_SAMPLES).contains(&n)) {
+        return Err(bad(command, format!("samples must be 1..={MAX_SAMPLES}")));
     }
+    let request = ImageRequest {
+        camera: settings.camera,
+        width: settings.width,
+        height: settings.height,
+        background: settings.background,
+        transparent_background: input.transparent_background,
+        mode: settings.mode,
+        samples: input.samples,
+        exposure_ev: settings.exposure_ev,
+        environment_rotation: settings.environment_rotation,
+        environment_intensity: settings.environment_intensity,
+    };
     let host = s.render_job_host().ok_or_else(|| bad(command, "no image host is installed"))?;
     if !host.is_available() {
         return Err(bad(command, "image host is unavailable"));
@@ -52,23 +70,21 @@ fn prepare(s: &Session, params: &Value, command: &str) -> Result<(Start, solidcr
             width: u64::from(settings.width),
             height: u64::from(settings.height),
             format: Some(settings.format),
-            features: scene.required_features(),
+            features: CpuHost::required_features(&scene, &request),
             policy: Default::default(),
         },
     )
     .map_err(|e| bad(command, e.to_string()))?;
-    if resolved.executor.as_str() != "cpu-product" {
+    if !host.has_executor(&resolved.executor) {
         return Err(bad(command, "resolved executor is not installed as an image job host"));
     }
-    let request = ImageRequest {
-        camera: settings.camera,
-        width: settings.width,
-        height: settings.height,
-        background: settings.background,
-        transparent_background: input.transparent_background,
-    };
-    let admission = solidcraft_render::job::admit(&scene, &request).map_err(job_error)?;
-    let reply = json!({"resolved":resolved,"admission":admission,"request":request,"scene_generation":s.revision,"host":host.kind(),"transparency":"sorted_alpha_approximation","refraction":false});
+    // The host resolves against its own executors only; both must land on the same one.
+    let (hosted, admission) = host.admit(&scene, &request).map_err(job_error)?;
+    if hosted.executor != resolved.executor {
+        return Err(bad(command, "the image host would select a different executor for this request"));
+    }
+    let transparency = if resolved.executor.as_str() == "cpu-product" { "sorted_alpha_approximation" } else { "stochastic_alpha_coverage" };
+    let reply = json!({"resolved":resolved,"admission":admission,"request":request,"scene_generation":s.revision,"host":host.kind(),"transparency":transparency,"refraction":false});
     Ok((input, scene, request, reply))
 }
 

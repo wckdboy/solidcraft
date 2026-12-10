@@ -217,3 +217,23 @@ fn native_start_and_cancel_measure_cached_capture_without_timing_assertions() {
     );
     assert!(status.progress.phase.terminal());
 }
+
+#[test]
+fn sample_counts_and_lighting_controls_need_an_executor_that_honours_them() {
+    let (mut s, _host) = session();
+    // The CPU product executor is single-pass with fixed lights: both are refused, not dropped.
+    let sampled = s.execute("render.preflight", &json!({"settings":{"width":16,"height":16},"samples":8})).unwrap_err().to_string();
+    assert!(sampled.contains("Progressive"), "{sampled}");
+    let lit = s.execute("render.preflight", &json!({"settings":{"width":16,"height":16,"exposure_ev":1.0}})).unwrap_err().to_string();
+    assert!(lit.contains("exposure"), "{lit}");
+    let final_mode = s.execute("render.preflight", &json!({"settings":{"width":16,"height":16,"mode":"final"}})).unwrap_err().to_string();
+    assert!(final_mode.contains("Final"), "{final_mode}");
+    for bad in [0, 65_537] {
+        assert!(s.execute("render.preflight", &json!({"settings":{"width":16,"height":16},"samples":bad})).is_err());
+    }
+    // A preview without them still resolves to the CPU executor and reports its transparency.
+    let reply = s.execute("render.preflight", &request()).unwrap();
+    assert_eq!(reply["resolved"]["executor"], "cpu-product");
+    assert_eq!(reply["transparency"], "sorted_alpha_approximation");
+    assert_eq!(reply["request"]["mode"], "preview");
+}

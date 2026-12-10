@@ -9,12 +9,12 @@ use std::sync::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BackendId, Camera, ExecutorId};
+use crate::{BackendId, Camera, ExecutorDescriptor, ExecutorId, ProductScene, RenderMode};
 
 mod host;
 mod image;
 pub use host::{CpuHost, HostKind, JobHandle, JobStatus, RenderFrame};
-pub use image::{Admission, ImageTask, TaskPoll, admit};
+pub use image::{Admission, CpuProduct, ImageTask, TaskPoll, admit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +105,10 @@ impl CancelToken {
 }
 
 /// Fully resolved input; no mutable session, topology graph or GPU resources.
+///
+/// The fields after `transparent_background` were added for progressive executors; they
+/// default to the values every earlier request implied (preview mode, no sample count,
+/// neutral exposure and environment), so older JSON requests still deserialize unchanged.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageRequest {
@@ -113,6 +117,72 @@ pub struct ImageRequest {
     pub height: u32,
     pub background: [u8; 3],
     pub transparent_background: bool,
+    /// The requested mode; the host resolves the executor from it.
+    #[serde(default = "preview_mode")]
+    pub mode: RenderMode,
+    /// Samples per pixel for a progressive executor. `None` uses the executor's default;
+    /// a single-pass executor refuses an explicit count (strict policy, no silent downgrade).
+    #[serde(default)]
+    pub samples: Option<u32>,
+    /// Exposure in stops, from the render setup.
+    #[serde(default)]
+    pub exposure_ev: f64,
+    /// Environment rotation about the world up axis, radians, from the render setup.
+    #[serde(default)]
+    pub environment_rotation: f64,
+    /// Environment radiance scale, from the render setup.
+    #[serde(default = "unit_intensity")]
+    pub environment_intensity: f64,
+}
+
+fn preview_mode() -> RenderMode {
+    RenderMode::Preview
+}
+fn unit_intensity() -> f64 {
+    1.0
+}
+
+impl Default for ImageRequest {
+    fn default() -> Self {
+        Self {
+            camera: Camera::default(),
+            width: 1024,
+            height: 768,
+            background: [236, 240, 245],
+            transparent_background: false,
+            mode: RenderMode::Preview,
+            samples: None,
+            exposure_ev: 0.0,
+            environment_rotation: 0.0,
+            environment_intensity: 1.0,
+        }
+    }
+}
+
+impl ImageRequest {
+    /// Whether exposure and environment are at their neutral values (all a fixed-light executor
+    /// can honour).
+    pub fn neutral_lighting(&self) -> bool {
+        self.exposure_ev == 0.0 && self.environment_rotation == 0.0 && self.environment_intensity == 1.0
+    }
+}
+
+/// An image executor a host runs on its worker: the built-in CPU product rasterizer
+/// ([`CpuProduct`]), or one an application installs from a higher layer (a GPU path tracer).
+/// Implementations own their device resources; nothing here names a device type.
+pub trait ImageExecutor: Send + Sync {
+    /// The executor's complete, honest capability description.
+    fn descriptor(&self) -> Result<ExecutorDescriptor>;
+    /// Validates the scene and request against this executor's limits and estimates the host
+    /// memory a job holds. Never allocates the job's buffers.
+    fn admit(&self, scene: &ProductScene, request: &ImageRequest) -> Result<Admission>;
+    /// Starts a job. Called on the host's worker; preparation may continue in [`ImageWork::step`].
+    fn begin(&self, scene: ProductScene, request: ImageRequest, cancel: CancelToken) -> Result<Box<dyn ImageWork>>;
+}
+
+/// One job's incremental work. Each step does a bounded amount and checks cancellation.
+pub trait ImageWork: Send {
+    fn step(&mut self, units: usize) -> Result<TaskPoll>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

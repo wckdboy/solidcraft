@@ -629,6 +629,51 @@ impl ImageTask {
     }
 }
 
+impl super::ImageWork for ImageTask {
+    fn step(&mut self, units: usize) -> Result<TaskPoll> {
+        ImageTask::step(self, units)
+    }
+}
+
+/// The built-in `cpu-product` executor: [`ImageTask`] behind the [`super::ImageExecutor`] seam.
+/// Preview / Image / PNG with opaque PBR under the fixed studio; no exposure, environment or
+/// sample-count control.
+pub struct CpuProduct;
+
+impl super::ImageExecutor for CpuProduct {
+    fn descriptor(&self) -> Result<crate::ExecutorDescriptor> {
+        Ok(crate::ExecutorDescriptor {
+            id: crate::ExecutorId::new("cpu-product").map_err(|e| JobError::new(ErrorCode::Internal, e.to_string()))?,
+            availability: crate::Availability::Available,
+            profiles: vec![crate::RenderProfile {
+                mode: RenderMode::Preview,
+                operation: RenderOperation::Image,
+                formats: vec![RenderFormat::Png],
+                features: vec![crate::RenderFeature::Pbr],
+            }],
+            limits: crate::RenderLimits::default(),
+            scratch: crate::ScratchLayout { sample_scale: 2, sample_bytes_per_pixel: 8, output_bytes_per_pixel: 8, encoding_bytes_per_pixel: 8 },
+        })
+    }
+
+    fn admit(&self, scene: &ProductScene, request: &ImageRequest) -> Result<Admission> {
+        if !request.neutral_lighting() {
+            return Err(JobError::new(
+                ErrorCode::InvalidRequest,
+                "exposure and environment controls are not supported by the R4a CPU image executor",
+            ));
+        }
+        if request.samples.is_some() {
+            return Err(JobError::new(ErrorCode::InvalidRequest, "a sample count is not supported by the single-pass CPU image executor"));
+        }
+        admit(scene, request)
+    }
+
+    fn begin(&self, scene: ProductScene, request: ImageRequest, cancel: CancelToken) -> Result<Box<dyn super::ImageWork>> {
+        Ok(Box::new(ImageTask::new(scene, request, cancel)?))
+    }
+}
+
 fn raster_pixel(t: &Triangle, width: usize, back: Vec3, eye: Option<Vec3>, pixels: &mut [[u8; 4]], depth: &mut [f32]) -> Result<()> {
     let [a, b, c] = t.points;
     let (x, y) = (t.x as f64 + 0.5, t.y as f64 + 0.5);

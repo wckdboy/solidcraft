@@ -29,7 +29,8 @@ pub(crate) struct Jobs {
     serial: u64,
     generation: u64,
     pub(crate) host: Option<CpuHost>,
-    pub(crate) descriptor: Option<ExecutorDescriptor>,
+    /// Every executor the installed host runs (`cpu-product`, then installed ones).
+    pub(crate) descriptors: Vec<ExecutorDescriptor>,
     live: Vec<JobHandle>,
     history: VecDeque<JobStatus>,
     last_good: Option<JobHandle>,
@@ -37,7 +38,16 @@ pub(crate) struct Jobs {
 
 impl Default for Jobs {
     fn default() -> Self {
-        Self { owner: owner(), serial: 0, generation: 0, host: None, descriptor: None, live: Vec::new(), history: VecDeque::new(), last_good: None }
+        Self {
+            owner: owner(),
+            serial: 0,
+            generation: 0,
+            host: None,
+            descriptors: Vec::new(),
+            live: Vec::new(),
+            history: VecDeque::new(),
+            last_good: None,
+        }
     }
 }
 
@@ -53,7 +63,7 @@ impl Jobs {
     pub(crate) fn scratch(&self) -> Self {
         let mut jobs = Self::default();
         jobs.host = self.host.clone();
-        jobs.descriptor = self.descriptor.clone();
+        jobs.descriptors = self.descriptors.clone();
         jobs
     }
 
@@ -155,12 +165,10 @@ impl crate::Session {
         if self.render_jobs.host.as_ref().zip(host.as_ref()).is_some_and(|(a, b)| a.same_host(b)) {
             return Ok(());
         }
-        let descriptor = host.as_ref().map(CpuHost::descriptor).transpose().map_err(job_error)?;
+        let descriptors = host.as_ref().map(CpuHost::descriptors).transpose().map_err(job_error)?.unwrap_or_default();
         let mut backend = self.render_backend();
-        backend.executors.retain(|e| self.render_jobs.descriptor.as_ref().is_none_or(|old| old.id != e.id));
-        if let Some(d) = &descriptor {
-            backend.executors.push(d.clone());
-        }
+        backend.executors.retain(|e| !self.render_jobs.descriptors.iter().any(|old| old.id == e.id));
+        backend.executors.extend(descriptors.iter().cloned());
         solidcraft_render::resolve_request(
             &[backend],
             &solidcraft_render::RenderRequest {
@@ -177,7 +185,7 @@ impl crate::Session {
         .map_err(|e| crate::EngineError::Other(e.to_string()))?;
         let mut jobs = Jobs::default();
         jobs.host = host;
-        jobs.descriptor = descriptor;
+        jobs.descriptors = descriptors;
         self.render_jobs = jobs;
         Ok(())
     }

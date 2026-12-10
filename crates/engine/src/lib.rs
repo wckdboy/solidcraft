@@ -485,10 +485,10 @@ impl Session {
         if let Some(viewport) = &self.render_viewport {
             backend.executors.push((**viewport).clone());
         }
-        if let Some(executor) = &self.render_jobs.descriptor {
+        for executor in &self.render_jobs.descriptors {
             let mut executor = executor.clone();
             if self.render_jobs.host.as_ref().is_none_or(|host| !host.is_available()) {
-                executor.availability = render::Availability::Unavailable { reason: "CPU image host is unavailable".into() };
+                executor.availability = render::Availability::Unavailable { reason: "image host is unavailable".into() };
             }
             backend.executors.push(executor);
         }
@@ -509,9 +509,7 @@ impl Session {
                 return Err(EngineError::Other("host viewport executor must contain only viewport profiles".into()));
             }
             let mut backend = render::builtin_backend();
-            if let Some(executor) = &self.render_jobs.descriptor {
-                backend.executors.push(executor.clone());
-            }
+            backend.executors.extend(self.render_jobs.descriptors.iter().cloned());
             backend.executors.push(executor.clone());
             // Resolution validates the whole registry, including duplicate executor IDs.
             let request = render::RenderRequest {

@@ -322,7 +322,7 @@ pub fn builtin_backend() -> BackendDescriptor {
     }
 }
 
-fn validate_registry(backends: &[BackendDescriptor]) -> Result<(), ResolveError> {
+pub(crate) fn validate_registry(backends: &[BackendDescriptor]) -> Result<(), ResolveError> {
     if backends.len() > 32 {
         return Err(ResolveError::InvalidRegistry("too many backends (maximum 32)"));
     }
