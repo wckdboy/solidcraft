@@ -70,7 +70,7 @@ const USAGE: &str = "usage:
          is visible inside the material it meets; a later --body overrides it;
        --section: cut the model as inspect.section does, so the inside shows: z=27 (the plane through that world
          coordinate, keeping the smaller side), add ,flip to keep the other side, or XY, XZ, YZ, or its own JSON)
-  solidcraft-cli render <script|design> --out image.png [--setup NAME] [--width W] [--height H] [--transparent] [--overwrite] [--timeout SECONDS]
+  solidcraft-cli render <script|design> --out image.png [--setup NAME] [--width W] [--height H] [--mode preview|final] [--samples N] [--transparent] [--overwrite] [--timeout SECONDS]
   solidcraft-cli exec <command> [json-params]
   solidcraft-cli commands
   solidcraft-cli recipe <recipe.json>
