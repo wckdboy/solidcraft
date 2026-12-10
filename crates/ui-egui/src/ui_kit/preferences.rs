@@ -426,6 +426,8 @@ pub(crate) struct LayoutPreview {
     pub labels: bool,
     pub history: usize,
     pub translucent: bool,
+    /// The model in the specimen is SolidCraft's mark (off when a host brand has another logo).
+    pub mark: bool,
 }
 
 /// One live shell specimen follows all four layout choices; it is a schematic, not a second scene.

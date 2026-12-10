@@ -384,7 +384,7 @@ pub struct AgentChat {
     /// The picker is unfolded (it folds to one line once an agent is connected).
     picking: Option<bool>,
     #[cfg(not(target_arch = "wasm32"))]
-    detection: Option<discover::Detection>,
+    pub(crate) detection: Option<discover::Detection>,
     #[cfg(not(target_arch = "wasm32"))]
     detecting: Option<Receiver<discover::Detection>>,
 }

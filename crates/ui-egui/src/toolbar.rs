@@ -274,6 +274,34 @@ pub(crate) fn offer_pill(
 /// Where the Report a bug text starts, from the button's left edge.
 const REPORT_TEXT_X: f32 = 29.0;
 
+/// The brand's logo on the application bar, centred on `c` in a 20-point square.
+fn brand_logo(app: &SolveApp, ui: &egui::Ui, c: egui::Pos2) {
+    match &app.brand().logo {
+        crate::brand::Logo::Mark => match app.brand().mark_colors {
+            None => crate::icons::glyphs::brand_mark(ui.painter(), c),
+            Some(colors) => crate::icons::glyphs::brand_mark_colored(ui.painter(), c, colors),
+        },
+        crate::brand::Logo::Image(image) => {
+            let [w, h] = image.size;
+            if w == 0 || h == 0 {
+                return;
+            }
+            // One texture per picture, kept with the context.
+            let id = egui::Id::new(("sc_brand_logo", std::sync::Arc::as_ptr(image) as usize));
+            let texture = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+                let texture = ui.ctx().load_texture("brand-logo", (**image).clone(), egui::TextureOptions::LINEAR);
+                ui.ctx().data_mut(|d| d.insert_temp(id, texture.clone()));
+                texture
+            });
+            let scale = 20.0 / w.max(h) as f32;
+            let rect = Rect::from_center_size(c, vec2(w as f32 * scale, h as f32 * scale));
+            // As supplied (no tint): the picture is the host's own artwork.
+            egui::Image::from_texture(egui::load::SizedTexture::from_handle(&texture)).paint_at(ui, rect);
+        }
+        crate::brand::Logo::None => {}
+    }
+}
+
 /// The application bar's height: the window's title bar on desktop builds.
 pub const APP_BAR_HEIGHT: f32 = 34.0;
 
@@ -291,16 +319,16 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         // Keep the current header controls and product name when merging the new mark.
         let compact_actions = r.right() - left < 640.0;
         // Brand mark: the SolidCraft logo, drawn in code from the SVG's own coordinates
-        // (viewBox 357 x 412). Same 20 px height and centre as the old block.
-        {
-            let c = pos2(left + 20.0, r.center().y);
-            crate::icons::glyphs::brand_mark(ui.painter(), c);
-        }
+        // (viewBox 357 x 412). Same 20 px height and centre as the old block. A host's brand
+        // may draw its own picture there, or none (`brand::Logo`).
+        brand_logo(app, ui, pos2(left + 20.0, r.center().y));
         if !compact_actions {
-            ui.painter().text(
-                pos2(left + 36.0, r.center().y),
+            // The name ends where the Home button begins, however long a brand's name is.
+            let name = egui::Rect::from_min_max(pos2(left + 36.0, r.top()), pos2(left + 108.0, r.bottom()));
+            ui.painter().with_clip_rect(name.intersect(ui.clip_rect())).text(
+                pos2(name.left(), r.center().y),
                 Align2::LEFT_CENTER,
-                "SolidCraft",
+                &app.brand().short_name,
                 crate::fonts::semibold(t.font_heading),
                 t.app_bar_text,
             );
@@ -406,6 +434,9 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let report_font = FontId::proportional(t.font_button);
         let label_width = ui.painter().layout_no_wrap(report_text.to_string(), report_font.clone(), t.app_bar_text).size().x;
         let (report, report_label) = report_rect(r, captions, tabs_start, label_width);
+        // A brand without Report a bug: the cluster moves up to where the button ended.
+        let reporting = app.brand().features.report_bug;
+        let report = if reporting { report } else { Rect::from_min_max(pos2(report.right(), report.top()), report.max) };
         // Assistant, Settings, Help and Report a bug form the right-hand cluster.
         if click(ui, help_x(report), "help", app.tr("ui.help"), true) {
             app.help.menu = !app.help.menu;
@@ -427,18 +458,30 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs_rect));
         tabs_ui.set_clip_rect(tabs_rect.intersect(ui.clip_rect()));
         crate::documents::tabs(app, &mut tabs_ui, r, tabs_start, tabs_end);
-        let response = ui.interact(report, ui.id().with("sc_report_button"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), report_text));
-        crate::scenario::publish_target("titlebar:report", report);
-        ui.painter().rect_filled(report, t.radius_sm, if response.hovered() || response.has_focus() { t.app_bar_hover_button } else { t.app_bar });
-        ui.painter().rect_stroke(report, t.radius_sm, Stroke::new(1.0, t.app_bar_separator), egui::StrokeKind::Inside);
-        let icon = Rect::from_center_size(pos2(report.left() + 14.0, report.center().y), vec2(18.0, 18.0));
-        icons::paint_app_bar(ui.painter(), icon, "bug_report", 1.0);
-        if report_label {
-            ui.painter().text(pos2(report.left() + REPORT_TEXT_X, report.center().y), Align2::LEFT_CENTER, report_text, report_font, t.app_bar_text);
-        }
-        if response.on_hover_text(crate::i18n::tr_label("Report a bug — review a screenshot and open a GitHub draft")).clicked() {
-            crate::help::run(app, &ui.ctx().clone(), "report");
+        if reporting {
+            let response = ui.interact(report, ui.id().with("sc_report_button"), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), report_text));
+            crate::scenario::publish_target("titlebar:report", report);
+            ui.painter().rect_filled(
+                report,
+                t.radius_sm,
+                if response.hovered() || response.has_focus() { t.app_bar_hover_button } else { t.app_bar },
+            );
+            ui.painter().rect_stroke(report, t.radius_sm, Stroke::new(1.0, t.app_bar_separator), egui::StrokeKind::Inside);
+            let icon = Rect::from_center_size(pos2(report.left() + 14.0, report.center().y), vec2(18.0, 18.0));
+            icons::paint_app_bar(ui.painter(), icon, "bug_report", 1.0);
+            if report_label {
+                ui.painter().text(
+                    pos2(report.left() + REPORT_TEXT_X, report.center().y),
+                    Align2::LEFT_CENTER,
+                    report_text,
+                    report_font,
+                    t.app_bar_text,
+                );
+            }
+            if response.on_hover_text(crate::i18n::tr_label("Report a bug — review a screenshot and open a GitHub draft")).clicked() {
+                crate::help::run(app, &ui.ctx().clone(), "report");
+            }
         }
         // Settings sits immediately left of Help (also Ctrl+,).
         let gear = Rect::from_center_size(pos2(report.left() - 52.0, r.center().y), vec2(32.0, 32.0));

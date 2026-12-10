@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 type Messages = BTreeMap<String, String>;
 
@@ -109,9 +109,10 @@ impl Locale {
         self.0.name
     }
 
-    /// Stable message ID → translation → English → ID.
+    /// Stable message ID → translation → English → ID. A catalog message names the product of
+    /// this thread's [`product_scope`] (SolidCraft unless a host set its own brand).
     pub fn text(self, id: &str) -> &str {
-        self.0.messages().get(id).or_else(|| ENGLISH.messages().get(id)).map_or(id, String::as_str)
+        self.0.messages().get(id).or_else(|| ENGLISH.messages().get(id)).map_or(id, |message| rebrand(message))
     }
 
     /// Translate source labels from engine/UI tables, preserving unknown labels.
@@ -221,6 +222,59 @@ impl Drop for LanguageScope {
     fn drop(&mut self) {
         CURRENT.with(|current| current.set(self.previous));
     }
+}
+
+thread_local! {
+    /// The product name catalog messages show in place of SolidCraft's, per thread like the
+    /// language (`None`: SolidCraft). Each app sets it from its brand for the frame it draws.
+    static PRODUCT: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Catalog messages name `product` (an [`intern_product`] name) until the scope ends.
+#[must_use]
+pub struct ProductScope {
+    previous: Option<&'static str>,
+    // Drop on the thread where the scope was entered.
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+pub fn product_scope(product: Option<&'static str>) -> ProductScope {
+    let previous = PRODUCT.with(|current| current.replace(product));
+    ProductScope { previous, _thread: std::marker::PhantomData }
+}
+
+impl Drop for ProductScope {
+    fn drop(&mut self) {
+        PRODUCT.with(|current| current.set(self.previous));
+    }
+}
+
+/// The product name a [`product_scope`] takes: `None` for SolidCraft's own (messages show as
+/// written). Each distinct name is kept once for the life of the process.
+pub fn intern_product(name: &str) -> Option<&'static str> {
+    if name == crate::brand::SOLIDCRAFT {
+        return None;
+    }
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = names.iter().find(|n| **n == name) {
+        return Some(known);
+    }
+    let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.push(leaked);
+    Some(leaked)
+}
+
+/// A catalog message with this thread's product name in place of SolidCraft's. Each rebranded
+/// message is made once per product name and kept (bounded by the catalogs' size).
+fn rebrand(message: &'static str) -> &'static str {
+    let Some(product) = PRODUCT.get() else { return message };
+    if !message.contains(crate::brand::SOLIDCRAFT) {
+        return message;
+    }
+    static REBRANDED: Mutex<BTreeMap<(&'static str, &'static str), &'static str>> = Mutex::new(BTreeMap::new());
+    let mut done = REBRANDED.lock().unwrap_or_else(PoisonError::into_inner);
+    done.entry((product, message)).or_insert_with(|| Box::leak(message.replace(crate::brand::SOLIDCRAFT, product).into_boxed_str()))
 }
 
 /// This thread's language, to carry into a worker thread with [`scope`].

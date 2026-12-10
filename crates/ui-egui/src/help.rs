@@ -27,7 +27,8 @@ pub struct HelpState {
 pub fn diagnostics(app: &SolveApp) -> String {
     let renderer = if app.viewport.gpu.is_some() { "GPU" } else { "CPU" };
     format!(
-        "SolidCraft {VERSION} ({COMMIT}, built {BUILD_DATE})\nOS: {} {}\nRenderer: {renderer}{}\nWindow: {}\nDesign: {} ({} features, {} bodies)",
+        "{} {VERSION} ({COMMIT}, built {BUILD_DATE})\nOS: {} {}\nRenderer: {renderer}{}\nWindow: {}\nDesign: {} ({} features, {} bodies)",
+        app.brand().name,
         std::env::consts::OS,
         std::env::consts::ARCH,
         app.help.gpu.as_ref().map(|g| format!(", {g}")).unwrap_or_default(),
@@ -42,7 +43,7 @@ pub fn diagnostics(app: &SolveApp) -> String {
 pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
     app.help.menu = false;
     match item {
-        "docs" => ctx.open_url(egui::OpenUrl::new_tab(DOCS_URL)),
+        "docs" => ctx.open_url(egui::OpenUrl::new_tab(&app.brand().urls.docs)),
         "about" => app.help.about = true,
         "shortcuts" => {
             app.keymap.open = true;
@@ -50,7 +51,7 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
         }
         "crashes" => crate::crash_ui::open(app),
         "messages" => app.messages.open = true,
-        "report" => {
+        "report" if app.brand().features.report_bug => {
             let dialog = app.dialog.clone();
             let error = dialog.as_ref().and_then(|d| d.error.clone()).or_else(|| app.preview.error.clone());
             crate::issue_report::begin(app, ctx, dialog.as_ref(), error.as_deref());
@@ -78,6 +79,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
                         ("report", "Report an Issue…", "bug_report"),
                         ("crashes", "Crash Reports…", "status_error"),
                     ] {
+                        // A brand without Report a bug has no menu item for it.
+                        if id == "report" && !app.brand().features.report_bug {
+                            continue;
+                        }
                         if crate::context_menu::list_row(ui, &crate::context_menu::Item::action(id, label, icon)).is_some() {
                             pick = Some(id);
                         }

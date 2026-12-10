@@ -2,7 +2,7 @@
 
 use egui::{Id, Ui, vec2};
 
-use super::{Draft, MAX_ANSWER, MAX_BODY, draft_url};
+use super::{Draft, MAX_ANSWER, MAX_BODY, draft_url_to};
 use crate::{SolveApp, i18n::tr_label, ui_kit};
 
 const ALL_GUIDANCE: [&str; 4] = [
@@ -110,7 +110,7 @@ pub(super) fn show(app: &mut SolveApp, draft: &mut Draft, ctx: &egui::Context) -
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let body = draft.report_body();
-                        let (_, copy_needed) = draft_url(&draft.report_title(), &body);
+                        let (_, copy_needed) = draft_url_to(&app.brand().urls.report_bug, &draft.report_title(), &body);
                         let guidance = if draft.opened_github {
                             if copy_needed {
                                 "Report text copied. Paste it into GitHub and submit your report there."
@@ -195,7 +195,7 @@ pub(super) fn show(app: &mut SolveApp, draft: &mut Draft, ctx: &egui::Context) -
             draft.missing_description = draft.description.trim().is_empty();
             if !draft.missing_description {
                 let body = draft.report_body();
-                let (url, copy_needed) = draft_url(&draft.report_title(), &body);
+                let (url, copy_needed) = draft_url_to(&app.brand().urls.report_bug, &draft.report_title(), &body);
                 if copy_needed {
                     ctx.copy_text(body);
                 }

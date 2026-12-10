@@ -13,6 +13,9 @@ pub mod access;
 pub mod agent_chat;
 pub mod agent_cursor;
 pub mod bom_panel;
+pub mod brand;
+#[cfg(test)]
+mod brand_tests;
 pub mod browser;
 pub mod browser_canvas;
 pub mod browser_prompts;
@@ -372,6 +375,10 @@ pub struct SolveApp {
     /// restores it.
     pub pre_sketch_marker: Option<Option<usize>>,
     pub services: Services,
+    /// The product identity the window shows ([`brand`]); set with [`SolveApp::with_brand`].
+    brand: brand::Brand,
+    /// The brand's name as catalog messages take it ([`i18n::intern_product`]; `None`: SolidCraft).
+    product: Option<&'static str>,
     file_picker: Option<file_picker::Pending>,
     /// A Save or Save As being written on a worker (see [`save_job`]).
     saving: Option<save_job::Saving>,
@@ -538,6 +545,8 @@ impl SolveApp {
             now: 0.0,
             pre_sketch_marker: None,
             services,
+            brand: brand::Brand::default(),
+            product: None,
             file_picker: None,
             saving: None,
             viewport: viewport::ViewportState::default(),
@@ -620,13 +629,33 @@ impl SolveApp {
         }
     }
 
+    /// Show this product identity in place of SolidCraft's (a host app's name, logo, colours,
+    /// web addresses and switched-off features; see [`brand`] and docs/embedding.md).
+    pub fn with_brand(mut self, brand: brand::Brand) -> Self {
+        self.set_brand(brand);
+        self
+    }
+
+    /// Change the product identity the window shows (from the next frame).
+    pub fn set_brand(&mut self, brand: brand::Brand) {
+        self.product = i18n::intern_product(&brand.name);
+        self.brand = brand;
+    }
+
+    /// The product identity the window shows ([`brand::Brand::default`]: SolidCraft).
+    pub fn brand(&self) -> &brand::Brand {
+        &self.brand
+    }
+
     /// Translate text using the active language preference.
     pub fn tr<'a>(&self, text: &'a str) -> &'a str {
+        let _product = i18n::product_scope(self.product);
         i18n::Locale::for_language(&self.preferences.language).text(text)
     }
 
     /// Translate a display label supplied by the engine, without changing its identifier.
     pub fn tr_label<'a>(&self, text: &'a str) -> &'a str {
+        let _product = i18n::product_scope(self.product);
         i18n::Locale::for_language(&self.preferences.language).label(text)
     }
 
@@ -1452,6 +1481,7 @@ impl SolveApp {
 
     /// Per-frame logic before layout.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        let _product = i18n::product_scope(self.product);
         frame_watch::begin(self);
         file_picker::tick(self, ctx);
         render_workspace::sync_backend(self);
@@ -1562,6 +1592,7 @@ impl SolveApp {
             crate::fonts::setup_fonts_without_waiting(ui.ctx(), &self.preferences.language, &self.preferences.ui_font);
         }
         let _language = crate::i18n::scope(&self.preferences.language);
+        let _product = crate::i18n::product_scope(self.product);
         let mut report_input = None;
         issue_report::CadInput::block(self, ui, &mut report_input);
         self.cad_ui(ui, &mut report_input);

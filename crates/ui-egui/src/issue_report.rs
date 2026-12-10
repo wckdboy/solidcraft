@@ -17,7 +17,7 @@ const MAX_BODY: usize = 24_000;
 // Room for all three answers and the original bounded diagnostic context.
 const MAX_REPORT: usize = 32_000;
 const MAX_IMAGE_PIXELS: usize = 16_000_000;
-const ISSUE_URL: &str = "https://github.com/tangency-labs/solidcraft/issues/new";
+pub const ISSUE_URL: &str = "https://github.com/tangency-labs/solidcraft/issues/new";
 
 thread_local! {
     static CAD_INPUT_BLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -354,13 +354,18 @@ pub fn draft_for(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option
 /// A draft from a crash report (`solidcraft_engine::crash`): what happened, where, the command
 /// and how to replay it. The design stays on this computer; the draft says how to share it.
 pub fn crash_draft(report: &serde_json::Value) -> Draft {
+    crash_draft_named(report, crate::brand::SOLIDCRAFT)
+}
+
+/// [`crash_draft`] naming the product `product` (the app's brand).
+pub fn crash_draft_named(report: &serde_json::Value, product: &str) -> Draft {
     let s = |k: &str| report.get(k).and_then(serde_json::Value::as_str).unwrap_or("?").to_string();
     let kind = report.get("kind").and_then(serde_json::Value::as_str);
     let what = match kind {
-        Some("command_panic") => "An internal error stopped a command (the design was left unchanged)",
-        Some("kernel_panic_recovered") => "The geometry kernel hit an internal error (caught; the operation failed)",
-        Some("unclean_exit") => "An earlier SolidCraft session ended without recording a clean exit",
-        _ => "SolidCraft hit an internal error",
+        Some("command_panic") => "An internal error stopped a command (the design was left unchanged)".to_string(),
+        Some("kernel_panic_recovered") => "The geometry kernel hit an internal error (caught; the operation failed)".to_string(),
+        Some("unclean_exit") => format!("An earlier {product} session ended without recording a clean exit"),
+        _ => format!("{product} hit an internal error"),
     };
     let detection = if kind == Some("unclean_exit") {
         "\n\nDetected on a later launch; the exact exit time was not recorded. A system shutdown or forced stop can also cause an unclean exit."
@@ -402,7 +407,7 @@ pub fn crash_draft(report: &serde_json::Value) -> Draft {
         },
         s("id"),
         block(&format!(
-            "SolidCraft {} ({}, built {})\nOS: {} {}\n{}",
+            "{product} {} ({}, built {})\nOS: {} {}\n{}",
             field(app, "version"),
             field(app, "commit"),
             field(app, "built"),
@@ -425,11 +430,14 @@ pub fn crash_draft(report: &serde_json::Value) -> Draft {
 
 /// Open a reviewed draft for a crash report (no screenshot: the view shows nothing of it).
 pub fn begin_crash(app: &mut SolveApp, ctx: &egui::Context, report: &serde_json::Value) {
+    if !app.brand().features.report_bug {
+        return;
+    }
     if app.issue_report.draft.is_none() {
         app.issue_report.cad_focus = ctx.memory(|m| m.focused());
     }
     cancel_capture(app);
-    let mut draft = crash_draft(report);
+    let mut draft = crash_draft_named(report, &app.brand().name);
     // A screenshot can still be added of the view as it is now.
     draft.source_signature = source_signature(app, None);
     app.issue_report.draft = Some(draft);
@@ -449,8 +457,13 @@ fn encode(value: &str) -> String {
 
 /// Long drafts stay local and can be copied into the browser editor; never discard them.
 pub fn draft_url(title: &str, body: &str) -> (String, bool) {
+    draft_url_to(ISSUE_URL, title, body)
+}
+
+/// [`draft_url`] for another "new issue" form (a host brand's `urls.report_bug`).
+pub fn draft_url_to(issue_url: &str, title: &str, body: &str) -> (String, bool) {
     let title = limited(title, 160);
-    let base = format!("{ISSUE_URL}?title={}", encode(&title));
+    let base = format!("{issue_url}?title={}", encode(&title));
     if body.len() <= MAX_BODY {
         let url = format!("{base}&body={}", encode(body));
         if url.len() <= 2000 {
@@ -461,6 +474,9 @@ pub fn draft_url(title: &str, body: &str) -> (String, bool) {
 }
 
 pub fn begin(app: &mut SolveApp, ctx: &egui::Context, dialog: Option<&dialogs::Dialog>, error: Option<&str>) {
+    if !app.brand().features.report_bug {
+        return;
+    }
     if app.issue_report.draft.is_none() {
         app.issue_report.cad_focus = ctx.memory(|m| m.focused());
     }
