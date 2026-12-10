@@ -1,14 +1,18 @@
-//! The ACP backend (desktop only): starts the agent the user picked as a child process and holds
-//! the protocol's side of the conversation (initialize, the session, prompts, permission questions,
-//! sign-in). The panel sees only [`Event`]s.
+//! The ACP backend: starts the agent the user picked as a child process, or connects to a remote
+//! one over a WebSocket, and holds the protocol's side of the conversation (initialize, the
+//! session, prompts, permission questions, sign-in). The protocol logic is the same for both; only
+//! the [`Transport`] differs. The panel sees only [`Event`]s.
 
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
 use super::acp::{self, Incoming};
+use super::agents::WsEndpoint;
 use super::backend::{ChatBackend, Event, PromptPart, StartContext};
-use super::process::{AgentProcess, FromAgent};
+use super::process::AgentProcess;
+use super::transport::{FromAgent, Transport};
+use super::ws::WsTransport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
@@ -25,9 +29,11 @@ enum Pending {
 const ENV_REMOVE: &[&str] = &["SOLIDCRAFT_CONTROL_TOKEN"];
 
 pub struct AcpBackend {
-    proc: AgentProcess,
+    proc: Box<dyn Transport>,
     cwd: std::path::PathBuf,
     bridge: Option<acp::McpBridge>,
+    /// Reached over a WebSocket: its session is told it has no SolidCraft tools.
+    remote: bool,
     next_id: u64,
     pending: HashMap<u64, Pending>,
     session: Option<String>,
@@ -44,12 +50,27 @@ pub struct AcpBackend {
 impl AcpBackend {
     /// Start `argv` and say hello (`initialize`); the session follows when the agent answers.
     pub fn start(argv: &[String], ctx: StartContext) -> Result<AcpBackend, String> {
-        let wake = ctx.wake;
-        let proc = AgentProcess::spawn(argv, &ctx.cwd, ENV_REMOVE, wake)?;
+        if !super::agents::CAN_START_PROGRAMS {
+            return Err(crate::i18n::tr("ui.agent_chat_no_programs").to_string());
+        }
+        let proc = AgentProcess::spawn(argv, &ctx.cwd, ENV_REMOVE, ctx.wake)?;
+        Ok(AcpBackend::over(Box::new(proc), ctx.cwd, ctx.bridge, false))
+    }
+
+    /// Connect to a remote agent at `endpoint` (`token`: sent as a bearer token in the handshake)
+    /// and say hello. It gets no MCP server: SolidCraft's bridge is a program on this computer,
+    /// which a remote agent can't start (docs/agent-chat.md, "Remote agent").
+    pub fn start_remote(endpoint: &WsEndpoint, token: Option<&str>, ctx: StartContext) -> Result<AcpBackend, String> {
+        let link = WsTransport::connect(endpoint, token, ctx.wake)?;
+        Ok(AcpBackend::over(Box::new(link), ctx.cwd, None, true))
+    }
+
+    fn over(proc: Box<dyn Transport>, cwd: std::path::PathBuf, bridge: Option<acp::McpBridge>, remote: bool) -> AcpBackend {
         let mut b = AcpBackend {
             proc,
-            cwd: ctx.cwd,
-            bridge: ctx.bridge,
+            cwd,
+            bridge,
+            remote,
             next_id: 0,
             pending: HashMap::new(),
             session: None,
@@ -62,7 +83,7 @@ impl AcpBackend {
             exited: false,
         };
         b.request(Pending::Initialize, "initialize", acp::initialize_params(env!("CARGO_PKG_VERSION")));
-        Ok(b)
+        b
     }
 
     fn request(&mut self, what: Pending, method: &str, params: Value) {
@@ -72,7 +93,12 @@ impl AcpBackend {
     }
 
     fn new_session(&mut self) {
-        let params = acp::session_new_params(&self.cwd, self.bridge.as_ref());
+        let mut params = acp::session_new_params(&self.cwd, self.bridge.as_ref());
+        if self.remote
+            && let Some(note) = params.pointer_mut("/_meta/systemPrompt/append")
+        {
+            *note = Value::from(acp::REMOTE_NOTE);
+        }
         self.request(Pending::SessionNew, "session/new", params);
     }
 
@@ -152,7 +178,7 @@ impl ChatBackend for AcpBackend {
             return out;
         }
         for _ in 0..512 {
-            match self.proc.from_agent.try_recv() {
+            match self.proc.incoming().try_recv() {
                 Ok(FromAgent::Line(l)) => {
                     if let Some(m) = acp::parse(&l) {
                         self.handle(m, &mut out);
@@ -229,12 +255,23 @@ impl ChatBackend for AcpBackend {
 /// Test connection: start the agent, say hello, open a session without tools, end it. What it
 /// answered (its name and version), or what went wrong (it isn't signed in, it didn't answer).
 pub fn test_agent(argv: &[String], cwd: &std::path::Path) -> Result<String, String> {
-    let mut p = AgentProcess::spawn(argv, cwd, ENV_REMOVE, || {})?;
+    if !super::agents::CAN_START_PROGRAMS {
+        return Err(crate::i18n::tr("ui.agent_chat_no_programs").to_string());
+    }
+    test_over(Box::new(AgentProcess::spawn(argv, cwd, ENV_REMOVE, || {})?), cwd)
+}
+
+/// Test connection to a remote agent: the same as [`test_agent`], over the WebSocket.
+pub fn test_remote(endpoint: &WsEndpoint, token: Option<&str>, cwd: &std::path::Path) -> Result<String, String> {
+    test_over(Box::new(WsTransport::connect(endpoint, token, || {})?), cwd)
+}
+
+fn test_over(mut p: Box<dyn Transport>, cwd: &std::path::Path) -> Result<String, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    let wait_for = |p: &AgentProcess, id: u64| -> Result<Value, String> {
+    let wait_for = |p: &dyn Transport, id: u64| -> Result<Value, String> {
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match p.from_agent.recv_timeout(left) {
+            match p.incoming().recv_timeout(left) {
                 Ok(FromAgent::Line(l)) => {
                     if let Some(Incoming::Reply { id: got, result }) = acp::parse(&l)
                         && got == id
@@ -256,10 +293,10 @@ pub fn test_agent(argv: &[String], cwd: &std::path::Path) -> Result<String, Stri
         }
     };
     p.send(&acp::request(1, "initialize", acp::initialize_params(env!("CARGO_PKG_VERSION"))));
-    let init = wait_for(&p, 1);
+    let init = wait_for(p.as_ref(), 1);
     let result = init.and_then(|v| {
         p.send(&acp::request(2, "session/new", acp::session_new_params(cwd, None)));
-        wait_for(&p, 2).map(|_| {
+        wait_for(p.as_ref(), 2).map(|_| {
             let who = acp::agent_info(&v);
             crate::i18n::format("ui.ai_test_acp_ok", &[("agent", if who.is_empty() { "?" } else { &who })])
         })

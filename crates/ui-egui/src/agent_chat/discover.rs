@@ -145,6 +145,20 @@ pub const KNOWN: &[Known] = &[
         retired: false,
         reports_version: true,
     },
+    // A coding-agent harness that speaks ACP on stdio (`invincible-agent acp`). Its own model keys
+    // are its business; where it keeps them isn't settled, so the login is not guessed.
+    Known {
+        id: "invincible",
+        name: "Invincible",
+        programs: &["invincible-agent"],
+        args: &["acp"],
+        install: "not released yet: see https://github.com/amiriteorg/invincible-agent",
+        credentials: None,
+        config_dir_var: None,
+        key_vars: &[],
+        retired: false,
+        reports_version: true,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +343,10 @@ fn login_of(k: &Known, home: Option<&Path>) -> Login {
 
 /// Look for every known agent. Blocking (each probe has a time limit): run it off the UI thread.
 pub fn detect() -> Detection {
+    // Where programs can't be started (iPad) there is nothing to look for, or to offer to install.
+    if !super::agents::CAN_START_PROGRAMS {
+        return Detection::default();
+    }
     detect_in(&search_dirs(), home().as_deref())
 }
 
@@ -466,6 +484,30 @@ mod tests {
         assert_eq!(agy.map(|f| f.version.clone()), Some(None), "its --version is a build date, not asked");
         assert_eq!(agy.and_then(|f| f.argv.get(1)), None, "the registry starts it without arguments");
         assert!(both.took_ms < 5000, "Antigravity's server was started to read a version");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Invincible is found as `invincible-agent`, started with `acp`, and asked for its version;
+    /// missing, it points at its repository and says it isn't released yet.
+    #[test]
+    #[cfg(unix)]
+    fn invincible_is_found_started_in_acp_mode_and_versioned() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("sc-agent-invincible-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let none = detect_in(std::slice::from_ref(&root), None);
+        let hint = none.missing.iter().find(|m| m.id == "invincible").map(|m| m.install).unwrap_or_default();
+        assert!(hint.contains("https://github.com/amiriteorg/invincible-agent") && hint.contains("not released"), "{hint}");
+        let path = root.join("invincible-agent");
+        std::fs::write(&path, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'invincible-agent 0.1.0'; fi\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let found = detect_in(std::slice::from_ref(&root), None);
+        let f = found.found.iter().find(|f| f.id == "invincible").expect("found");
+        assert_eq!(f.name, "Invincible");
+        assert_eq!(f.argv, [path.to_string_lossy().into_owned(), "acp".to_string()]);
+        assert_eq!(f.version.as_deref(), Some("0.1.0"));
+        assert_eq!(f.login, Login::Unknown, "keeps no file we know");
+        assert!(!found.missing.iter().any(|m| m.id == "invincible"));
         let _ = std::fs::remove_dir_all(root);
     }
 

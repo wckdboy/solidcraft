@@ -1,7 +1,8 @@
 //! Settings → AI: the master switch, the agents (found and added, each with Test, Default and,
 //! for added ones, Remove), permissions (global and per agent, and the "always allow" answers),
-//! and the panel. Plus the Add agent dialog: an installed ACP agent, a custom command, or an
-//! OpenAI-compatible endpoint (whose key goes to the system keychain).
+//! and the panel. Plus the Add agent dialog: an installed ACP agent, a custom command, a remote
+//! ACP agent over a WebSocket (whose token goes to the system keychain), or an OpenAI-compatible
+//! endpoint (whose key does too). Where programs can't be started (iPad), only the last two.
 
 use super::agents::{self, AgentConfig, Kind, Mode};
 use super::*;
@@ -13,6 +14,19 @@ pub enum AddKind {
     Installed,
     Custom,
     Api,
+    Remote,
+}
+
+/// The kinds the Add agent dialog offers, with their labels: without programs (iPad) only the
+/// ones that don't start a program here.
+pub fn add_kinds(programs: bool) -> Vec<(AddKind, &'static str)> {
+    let all = [
+        (AddKind::Installed, "ui.ai_add_installed"),
+        (AddKind::Custom, "ui.ai_add_custom"),
+        (AddKind::Remote, "ui.ai_add_remote"),
+        (AddKind::Api, "ui.ai_add_api"),
+    ];
+    all.into_iter().filter(|(k, _)| programs || matches!(k, AddKind::Remote | AddKind::Api)).collect()
 }
 
 /// The Add agent dialog's fields.
@@ -26,6 +40,9 @@ pub struct AddState {
     pub base_url: String,
     pub model: String,
     pub key: String,
+    /// Remote: the `ws(s)://` URL and the optional bearer token (to the keychain).
+    pub remote_url: String,
+    pub token: String,
     pub error: Option<String>,
     test: Option<Test>,
 }
@@ -59,6 +76,7 @@ pub fn open_add(app: &mut SolveApp) {
     app.agent_chat.settings.add = Some(AddState {
         base_url: preset.map(|p| p.1.to_string()).unwrap_or_default(),
         name: preset.map(|p| p.0.to_string()).unwrap_or_default(),
+        kind: if agents::CAN_START_PROGRAMS { AddKind::Installed } else { AddKind::Remote },
         ..Default::default()
     });
 }
@@ -80,6 +98,15 @@ fn start_test(app: &SolveApp, e: &agents::Entry, key: Option<String>) -> Test {
             let (url, model) = (e.base_url.clone(), e.model.clone());
             std::thread::spawn(move || {
                 let _ = tx.send(super::api_client::test_endpoint(&http, &url, key.as_deref(), &model));
+            });
+        }
+        Kind::Remote => {
+            let endpoint = match agents::parse_ws_url(&e.base_url) {
+                Ok(endpoint) => endpoint,
+                Err(err) => return Test::Done(Err(err)),
+            };
+            std::thread::spawn(move || {
+                let _ = tx.send(super::acp_client::test_remote(&endpoint, key.as_deref(), &working_dir()));
             });
         }
     }
@@ -254,6 +281,9 @@ fn agents_section(app: &mut SolveApp, ui: &mut egui::Ui) {
     let mut test: Option<agents::Entry> = None;
     let t = crate::theme::Tokens::get();
     ui_kit::settings_section(ui, "agents", tr("ui.ai_agents"), |ui| {
+        if !agents::CAN_START_PROGRAMS {
+            ui_kit::text(ui, tr("ui.agent_chat_no_programs"), ui_kit::Text::Hint("no_programs"));
+        }
         if app.agent_chat.detecting.is_some() {
             ui_kit::text(ui, tr("ui.agent_chat_detecting"), ui_kit::Text::Hint("detecting"));
         } else if all.is_empty() {
@@ -278,7 +308,7 @@ fn agents_section(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                         let test_button = ui_kit::button(ui, tr("ui.ai_test"), ui_kit::Button::Small);
                         crate::scenario::publish_handle(&format!("prefs:ai_test:{}", entry.id), test_button.rect.center());
-                        if test_button.on_hover_text(tr(if entry.kind == Kind::Acp { "ui.ai_test_acp_tip" } else { "ui.ai_test_api_tip" })).clicked()
+                        if test_button.on_hover_text(tr(if entry.kind == Kind::Api { "ui.ai_test_api_tip" } else { "ui.ai_test_acp_tip" })).clicked()
                         {
                             test = Some(entry.clone());
                         }
@@ -384,10 +414,10 @@ pub fn dialog(app: &mut SolveApp, ctx: &egui::Context) {
             if let Some(test) = s.test.as_mut() {
                 test.poll();
             }
-            let kinds = [(AddKind::Installed, "ui.ai_add_installed"), (AddKind::Custom, "ui.ai_add_custom"), (AddKind::Api, "ui.ai_add_api")];
+            let kinds = add_kinds(agents::CAN_START_PROGRAMS);
             ui_kit::row(ui, tr("ui.ai_preset"), |ui| {
                 let mut selected = kinds.iter().position(|(k, _)| *k == s.kind).unwrap_or(0);
-                let labels = kinds.map(|(_, key)| tr(key));
+                let labels: Vec<&str> = kinds.iter().map(|(_, key)| tr(key)).collect();
                 if ui_kit::segmented(ui, &mut selected, &labels, ui_kit::Segments { compact: true, ..Default::default() })
                     && let Some((kind, _)) = kinds.get(selected)
                 {
@@ -395,7 +425,7 @@ pub fn dialog(app: &mut SolveApp, ctx: &egui::Context) {
                     s.error = None;
                     s.test = None;
                 }
-                for (_, key) in kinds {
+                for (_, key) in &kinds {
                     if let Some(at) = crate::scenario::handle_at(&format!("dialog:{}:{}", tr("ui.ai_preset"), tr(key))) {
                         crate::scenario::publish_handle(&format!("ai_add:{key}"), at);
                     }
@@ -441,6 +471,28 @@ pub fn dialog(app: &mut SolveApp, ctx: &egui::Context) {
                         ui_kit::text_field(ui, &mut s.command, tr("ui.ai_command_hint"));
                     });
                     ui_kit::text(ui, tr("ui.agent_chat_custom_hint"), ui_kit::Text::Note("custom"));
+                }
+                AddKind::Remote => {
+                    ui_kit::row(ui, tr("ui.ai_name"), |ui| {
+                        ui_kit::text_field(ui, &mut s.name, tr("ui.ai_name_hint"));
+                    });
+                    ui_kit::row(ui, tr("ui.ai_remote_url"), |ui| {
+                        ui_kit::text_field(ui, &mut s.remote_url, tr("ui.ai_remote_url_hint"));
+                    });
+                    ui_kit::row(ui, tr("ui.ai_token"), |ui| {
+                        ui.add_enabled_ui(has_keychain, |ui| {
+                            let r = ui_kit::password_field(ui, egui::Id::new("sc_ai_add_token"), &mut s.token, tr("ui.ai_key_hint"));
+                            crate::scenario::publish_target("ai_add:token", r.rect);
+                        });
+                    });
+                    ui_kit::text(ui, tr("ui.ai_remote_note"), ui_kit::Text::Note("remote"));
+                    if !has_keychain {
+                        ui_kit::text(ui, tr("ui.ai_no_keychain_token"), ui_kit::Text::Note("keychain"));
+                    }
+                    if ui_kit::button(ui, tr("ui.ai_test"), ui_kit::Button::Normal).clicked() {
+                        test = true;
+                    }
+                    test_line(ui, &s.test.as_ref());
                 }
                 AddKind::Api => {
                     let presets: Vec<_> = agents::API_PRESETS.iter().map(|p| p.0).chain(std::iter::once(tr("ui.ai_custom_url"))).collect();
@@ -493,11 +545,12 @@ pub fn dialog(app: &mut SolveApp, ctx: &egui::Context) {
     if test {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(s) = app.agent_chat.settings.add.as_ref() {
-            let url = agents::normalize_url(&s.base_url);
+            let remote = s.kind == AddKind::Remote;
+            let url = if remote { agents::parse_ws_url(&s.remote_url).map(|e| e.url) } else { agents::normalize_url(&s.base_url) };
             let e = agents::Entry {
                 id: String::new(),
                 name: s.name.clone(),
-                kind: Kind::Api,
+                kind: if remote { Kind::Remote } else { Kind::Api },
                 argv: Vec::new(),
                 version: None,
                 login: "",
@@ -506,7 +559,7 @@ pub fn dialog(app: &mut SolveApp, ctx: &egui::Context) {
                 model: s.model.trim().to_string(),
                 key: false,
             };
-            let key = Some(s.key.trim().to_string()).filter(|k| !k.is_empty());
+            let key = Some(if remote { &s.token } else { &s.key }.trim().to_string()).filter(|k| !k.is_empty());
             let result = match url {
                 Ok(_) => start_test(app, &e, key),
                 Err(err) => Test::Done(Err(err)),
@@ -563,6 +616,16 @@ fn add_agent(app: &mut SolveApp) -> Result<(), String> {
             }
             c.id = agents::new_id(&app.preferences, "api");
         }
+        AddKind::Remote => {
+            let endpoint = agents::parse_ws_url(&s.remote_url)?;
+            key = Some(s.token.trim().to_string()).filter(|k| !k.is_empty());
+            if key.is_some() && !endpoint.token_safe() {
+                return Err(tr("ui.ai_token_needs_wss").to_string());
+            }
+            c.kind = Kind::Remote;
+            c.base_url = endpoint.url;
+            c.id = agents::new_id(&app.preferences, "remote");
+        }
     }
     if c.name.is_empty() {
         c.name = c.id.clone();
@@ -608,5 +671,45 @@ mod card_tests {
         assert!(h.app.services.secrets.is_none(), "this fixture has no keychain");
         h.step(&json!({"key":"Escape"})).unwrap();
         assert!(h.app.agent_chat.settings.add.is_none());
+    }
+
+    #[test]
+    fn a_remote_agent_is_added_with_a_checked_url_and_never_a_token_in_the_preferences() {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.preferences.ai_features = true;
+        h.app.agent_chat.detection = Some(Default::default());
+        open_add(&mut h.app);
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"ai_add:ui.ai_add_remote"}})).unwrap();
+        assert_eq!(h.app.agent_chat.settings.add.as_ref().unwrap().kind, AddKind::Remote);
+        assert!(scenario::handle_at("ai_add:token").is_some());
+        let edit = |h: &mut Harness, url: &str, token: &str| {
+            let add = h.app.agent_chat.settings.add.as_mut().unwrap();
+            add.remote_url = url.into();
+            add.token = token.into();
+            add.error = None;
+        };
+        for (url, token) in [("https://agent.example.com", ""), ("ws://agent.example.com", "s3cret"), ("wss://agent.example.com", "s3cret")] {
+            edit(&mut h, url, token);
+            h.frames(2);
+            h.step(&json!({"click":{"handle":"ai_add:add"}})).unwrap();
+            let error = h.app.agent_chat.settings.add.as_ref().and_then(|a| a.error.clone()).unwrap_or_default();
+            assert!(!error.is_empty() && !error.contains("s3cret"), "{url}: {error}");
+        }
+        edit(&mut h, " wss://agent.example.com:8443/acp ", "");
+        h.frames(2);
+        h.step(&json!({"click":{"handle":"ai_add:add"}})).unwrap();
+        assert!(h.app.agent_chat.settings.add.is_none());
+        let added = h.app.preferences.agents.iter().find(|a| a.kind == Kind::Remote).unwrap();
+        assert_eq!((added.id.as_str(), added.base_url.as_str(), added.key), ("remote-1", "wss://agent.example.com:8443/acp", false));
+        assert!(!serde_json::to_string(&h.app.preferences.agents).unwrap().contains("s3cret"));
+    }
+
+    #[test]
+    fn without_programs_the_dialog_offers_only_remote_and_api() {
+        let kinds = |programs| add_kinds(programs).into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(kinds(false), [AddKind::Remote, AddKind::Api]);
+        assert_eq!(kinds(true), [AddKind::Installed, AddKind::Custom, AddKind::Remote, AddKind::Api]);
     }
 }

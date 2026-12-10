@@ -20,11 +20,8 @@ const STDERR_LINES: usize = 40;
 /// How long an agent gets to end by itself once its input is closed, and then once asked to stop.
 const GRACE: Duration = Duration::from_millis(1200);
 
-pub enum FromAgent {
-    Line(String),
-    /// stdout closed: the agent ended. Its last stderr lines, for the panel.
-    Exited(Vec<String>),
-}
+/// A line of stdout, or (stdout closed: the agent ended) its last stderr lines.
+pub use super::transport::FromAgent;
 
 pub struct AgentProcess {
     child: ProcessHandle,
@@ -229,6 +226,21 @@ impl AgentProcess {
     pub fn shutdown(&mut self, wait: bool) {
         self.to_agent = None;
         self.child.shutdown(wait);
+    }
+}
+
+impl super::transport::Transport for AgentProcess {
+    fn send(&self, msg: &serde_json::Value) {
+        AgentProcess::send(self, msg);
+    }
+    fn incoming(&self) -> &Receiver<FromAgent> {
+        &self.from_agent
+    }
+    fn pid(&self) -> Option<u32> {
+        AgentProcess::pid(self)
+    }
+    fn shutdown(&mut self, wait: bool) {
+        AgentProcess::shutdown(self, wait);
     }
 }
 

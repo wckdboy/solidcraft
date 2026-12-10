@@ -1027,6 +1027,9 @@ fn picker(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         });
     });
+    if !agents::CAN_START_PROGRAMS {
+        ui_kit::text(ui, tr("ui.agent_chat_no_programs"), ui_kit::Text::Note("no_programs"));
+    }
     if app.agent_chat.detecting.is_some() {
         ui_kit::text(ui, tr("ui.agent_chat_detecting"), ui_kit::Text::Note("detecting"));
     }
