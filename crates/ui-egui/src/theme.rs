@@ -580,9 +580,9 @@ impl Tokens {
         t.file_recent_height = at_least(t.file_recent_height, TOUCH_TARGET + 8.0);
         // The space tokens stay: the ribbon fits its buttons with them, and taller controls
         // already part rows enough for a fingertip.
-        // Reading text only: ribbon labels (font_label) and buttons keep their size, so they don't wrap or
-        // truncate (their buttons are already a fingertip wide).
-        for f in [&mut t.font_small, &mut t.font_caption, &mut t.font_body, &mut t.font_panel] {
+        // The smallest reading text only. Body, label and button text keep their size: the
+        // ribbon measures its labels in font_body, and larger ones wrap or truncate there.
+        for f in [&mut t.font_small, &mut t.font_caption, &mut t.font_panel] {
             *f += 1.5;
         }
         t
