@@ -12,12 +12,10 @@ use std::sync::{
 use serde::Serialize;
 
 use super::{
-    Admission, AlphaConvention, CancelToken, ColourEncoding, ErrorCode, FrameInfo, ImageRequest, ImageTask, JobError, JobId, Phase, Progress, Result,
-    TaskPoll, admit,
+    Admission, AlphaConvention, CancelToken, ColourEncoding, CpuProduct, ErrorCode, FrameInfo, ImageExecutor, ImageRequest, ImageWork, JobError,
+    JobId, Phase, Progress, Result, TaskPoll,
 };
-use crate::{
-    Availability, ExecutorDescriptor, ExecutorId, ProductScene, RenderFormat, RenderLimits, RenderMode, RenderOperation, RenderProfile, ScratchLayout,
-};
+use crate::{Availability, ExecutorDescriptor, ExecutorId, ProductScene, RenderFeature, RenderFormat, RenderOperation};
 
 const MEMORY_LIMIT: u64 = 512 * 1024 * 1024;
 const QUEUE_LIMIT: usize = 2;
@@ -177,11 +175,12 @@ impl JobHandle {
 
 struct Work {
     scene: ProductScene,
+    executor: Arc<dyn ImageExecutor>,
     handle: JobHandle,
     reservation: Reservation,
 }
 struct Running {
-    task: ImageTask,
+    task: Box<dyn ImageWork>,
     handle: JobHandle,
     reservation: Option<Reservation>,
 }
@@ -214,7 +213,10 @@ impl Running {
         {
             data.progress.phase = Phase::Preparing;
         }
-        let task = ImageTask::new(work.scene, work.handle.0.request.clone(), work.handle.0.cancel.clone());
+        let (executor, scene, request, cancel) = (work.executor.clone(), work.scene, work.handle.0.request.clone(), work.handle.0.cancel.clone());
+        // An installed executor is outside this crate: a panic while it starts fails the job.
+        let task = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || executor.begin(scene, request, cancel)))
+            .unwrap_or_else(|_| Err(JobError::new(ErrorCode::Internal, "image executor failed while starting")));
         match task {
             Ok(task) => Some(Self { task, handle: work.handle, reservation: Some(work.reservation) }),
             Err(e) => {
@@ -269,7 +271,7 @@ impl Running {
                 false
             }
             Err(_) => {
-                terminal(&self.handle, JobError::new(ErrorCode::Internal, "CPU image host encountered an internal error"));
+                terminal(&self.handle, JobError::new(ErrorCode::Internal, "image host encountered an internal error"));
                 false
             }
         }
@@ -288,6 +290,8 @@ struct Shared {
 struct Owner {
     shared: Arc<Shared>,
     kind: HostKind,
+    /// `cpu-product` first, then installed executors; IDs are unique.
+    executors: Vec<Arc<dyn ImageExecutor>>,
     running: Mutex<Option<Running>>,
     #[cfg(not(target_arch = "wasm32"))]
     _worker: Option<std::thread::JoinHandle<()>>,
@@ -334,20 +338,60 @@ impl CpuHost {
         })
     }
 
+    /// The built-in executor plus `extra`, refusing duplicate or invalid descriptors.
+    fn executors(extra: Vec<Arc<dyn ImageExecutor>>) -> Result<Vec<Arc<dyn ImageExecutor>>> {
+        let mut all: Vec<Arc<dyn ImageExecutor>> = vec![Arc::new(CpuProduct)];
+        all.extend(extra);
+        if all.len() > 16 {
+            return Err(JobError::new(ErrorCode::InvalidRequest, "too many image executors (maximum 16)"));
+        }
+        let mut backend = crate::builtin_backend();
+        for executor in &all {
+            let descriptor = executor.descriptor()?;
+            if descriptor.profiles.iter().any(|p| p.operation != RenderOperation::Image) {
+                return Err(JobError::new(ErrorCode::InvalidRequest, "image host executors must contain only image profiles"));
+            }
+            backend.executors.push(descriptor);
+        }
+        // Registry validation (duplicate IDs and profiles, bounds) without resolving anything.
+        crate::backend::validate_registry(&[backend]).map_err(|e| JobError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+        Ok(all)
+    }
+
     pub fn cooperative() -> Self {
         Self(Arc::new(Owner {
             shared: Self::shared(),
             kind: HostKind::Cooperative,
+            executors: vec![Arc::new(CpuProduct)],
             running: Mutex::new(None),
             #[cfg(not(target_arch = "wasm32"))]
             _worker: None,
         }))
     }
 
+    /// A cooperative host that also runs `extra` executors (tests and pumped hosts).
+    pub fn cooperative_with(extra: Vec<Arc<dyn ImageExecutor>>) -> Result<Self> {
+        Ok(Self(Arc::new(Owner {
+            shared: Self::shared(),
+            kind: HostKind::Cooperative,
+            executors: Self::executors(extra)?,
+            running: Mutex::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            _worker: None,
+        })))
+    }
+
     pub fn for_platform() -> Result<Self> {
+        Self::for_platform_with(Vec::new())
+    }
+
+    /// The platform host, also running `extra` executors (such as a GPU path tracer an
+    /// application installs) on the same bounded queue and worker.
+    pub fn for_platform_with(extra: Vec<Arc<dyn ImageExecutor>>) -> Result<Self> {
+        let executors = Self::executors(extra)?;
         #[cfg(target_arch = "wasm32")]
         {
-            Ok(Self::cooperative())
+            Ok(Self(Arc::new(Owner { shared: Self::shared(), kind: HostKind::Cooperative, executors, running: Mutex::new(None) })))
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -357,7 +401,7 @@ impl CpuHost {
                 .name("solidcraft-render".into())
                 .spawn(move || native_worker(worker_shared))
                 .map_err(|e| JobError::new(ErrorCode::HostUnavailable, format!("could not start CPU image worker: {e}")))?;
-            Ok(Self(Arc::new(Owner { shared, kind: HostKind::NativeWorker, running: Mutex::new(None), _worker: Some(worker) })))
+            Ok(Self(Arc::new(Owner { shared, kind: HostKind::NativeWorker, executors, running: Mutex::new(None), _worker: Some(worker) })))
         }
     }
 
@@ -375,49 +419,77 @@ impl CpuHost {
         self.0.shared.budget.used.load(Ordering::Acquire)
     }
 
+    fn stopped(&self, mut descriptor: ExecutorDescriptor) -> ExecutorDescriptor {
+        if self.0.shared.stop.load(Ordering::Acquire) {
+            descriptor.availability = Availability::Unavailable { reason: "image host has stopped".into() };
+        }
+        descriptor
+    }
+
+    /// The built-in `cpu-product` executor's descriptor.
     pub fn descriptor(&self) -> Result<ExecutorDescriptor> {
-        Ok(ExecutorDescriptor {
-            id: ExecutorId::new("cpu-product").map_err(|e| JobError::new(ErrorCode::Internal, e.to_string()))?,
-            availability: if self.0.shared.stop.load(Ordering::Acquire) {
-                Availability::Unavailable { reason: "CPU image host has stopped".into() }
-            } else {
-                Availability::Available
-            },
-            profiles: vec![RenderProfile {
-                mode: RenderMode::Preview,
+        Ok(self.stopped(CpuProduct.descriptor()?))
+    }
+
+    /// Every executor this host runs: `cpu-product`, then installed ones.
+    pub fn descriptors(&self) -> Result<Vec<ExecutorDescriptor>> {
+        self.0.executors.iter().map(|e| Ok(self.stopped(e.descriptor()?))).collect()
+    }
+
+    /// Whether this host runs an executor with `id`.
+    pub fn has_executor(&self, id: &ExecutorId) -> bool {
+        self.find(id).is_some()
+    }
+
+    fn find(&self, id: &ExecutorId) -> Option<&Arc<dyn ImageExecutor>> {
+        self.0.executors.iter().find(|e| e.descriptor().is_ok_and(|d| &d.id == id))
+    }
+
+    /// The features a request needs beyond the scene's: a sample count asks for progressive
+    /// rendering, so a single-pass executor is never selected for it.
+    pub fn required_features(scene: &ProductScene, request: &ImageRequest) -> Vec<RenderFeature> {
+        let mut features = scene.required_features();
+        if request.samples.is_some() {
+            features.push(RenderFeature::Progressive);
+        }
+        features
+    }
+
+    /// Resolves `request` against this host's executors (strict policy) and admits it with the
+    /// selected one. Reserves nothing.
+    pub fn admit(&self, scene: &ProductScene, request: &ImageRequest) -> Result<(crate::ResolvedRequest, Admission)> {
+        let mut backend = crate::builtin_backend();
+        backend.executors.extend(self.descriptors()?);
+        let resolved = crate::resolve_request(
+            &[backend],
+            &crate::RenderRequest {
+                backend: None,
+                mode: request.mode,
                 operation: RenderOperation::Image,
-                formats: vec![RenderFormat::Png],
-                features: vec![crate::RenderFeature::Pbr],
-            }],
-            limits: RenderLimits::default(),
-            scratch: ScratchLayout { sample_scale: 2, sample_bytes_per_pixel: 8, output_bytes_per_pixel: 8, encoding_bytes_per_pixel: 8 },
-        })
+                width: u64::from(request.width),
+                height: u64::from(request.height),
+                format: Some(RenderFormat::Png),
+                features: Self::required_features(scene, request),
+                policy: Default::default(),
+            },
+        )
+        .map_err(|e| JobError::new(ErrorCode::HostUnavailable, e.to_string()))?;
+        let executor = self
+            .find(&resolved.executor)
+            .ok_or_else(|| JobError::new(ErrorCode::HostUnavailable, "resolved executor is not installed in this image host"))?;
+        let admission = executor.admit(scene, request)?;
+        Ok((resolved, admission))
     }
 
     pub fn submit(&self, id: JobId, scene_generation: u64, scene: ProductScene, request: ImageRequest) -> Result<JobHandle> {
         if id.session == 0 || id.serial == 0 || id.generation == 0 {
             return Err(JobError::new(ErrorCode::InvalidRequest, "invalid render job identity"));
         }
-        let Admission { estimated_total_bytes, .. } = admit(&scene, &request)?;
-        let mut backend = crate::builtin_backend();
-        backend.executors.push(self.descriptor()?);
-        let resolved = crate::resolve_request(
-            &[backend],
-            &crate::RenderRequest {
-                backend: None,
-                mode: RenderMode::Preview,
-                operation: RenderOperation::Image,
-                width: u64::from(request.width),
-                height: u64::from(request.height),
-                format: Some(RenderFormat::Png),
-                features: scene.required_features(),
-                policy: Default::default(),
-            },
-        )
-        .map_err(|e| JobError::new(ErrorCode::HostUnavailable, e.to_string()))?;
-        if resolved.executor.as_str() != "cpu-product" {
-            return Err(JobError::new(ErrorCode::HostUnavailable, "CPU product executor is unavailable"));
-        }
+        let (resolved, Admission { estimated_total_bytes, .. }) = self.admit(&scene, &request)?;
+        let executor = self
+            .find(&resolved.executor)
+            .ok_or_else(|| JobError::new(ErrorCode::HostUnavailable, "resolved executor is not installed in this image host"))?
+            .clone();
         let mut queue = self.0.shared.queue.lock().map_err(|_| JobError::new(ErrorCode::HostUnavailable, "render queue lock poisoned"))?;
         if self.0.shared.stop.load(Ordering::Acquire) {
             return Err(JobError::new(ErrorCode::HostUnavailable, "CPU image host has stopped"));
@@ -437,7 +509,7 @@ impl CpuHost {
             #[cfg(not(target_arch = "wasm32"))]
             done: Condvar::new(),
         }));
-        queue.push_back(Work { scene, handle: handle.clone(), reservation });
+        queue.push_back(Work { scene, executor, handle: handle.clone(), reservation });
         drop(queue);
         #[cfg(not(target_arch = "wasm32"))]
         self.0.shared.wake.notify_one();

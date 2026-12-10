@@ -4212,6 +4212,7 @@ dependencies = [
  "solidcraft-engine",
  "solidcraft-gpu",
  "solidcraft-mcp",
+ "solidcraft-pathtrace",
 ]
 
 [[package]]
@@ -4335,6 +4336,20 @@ dependencies = [
  "serde_json",
  "solidcraft-engine",
  "solidcraft-gpu",
+]
+
+[[package]]
+name = "solidcraft-pathtrace"
+version = "0.20.0"
+dependencies = [
+ "image",
+ "log",
+ "png",
+ "pollster 0.4.0",
+ "solidcraft-geom",
+ "solidcraft-render",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]

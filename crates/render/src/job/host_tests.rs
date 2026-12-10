@@ -1,8 +1,9 @@
 use super::*;
+use crate::{Camera, RenderFeature};
 use solidcraft_geom::{Aabb3, Mesh};
 
 fn request() -> ImageRequest {
-    ImageRequest { camera: Default::default(), width: 16, height: 16, background: [40, 80, 120], transparent_background: false }
+    ImageRequest { camera: Default::default(), width: 16, height: 16, background: [40, 80, 120], transparent_background: false, ..Default::default() }
 }
 fn empty() -> ProductScene {
     ProductScene { meshes: Vec::new(), bounds: Aabb3::EMPTY }
@@ -128,4 +129,99 @@ fn native_job_finishes_without_any_poll_or_ui_pump() {
     let status = job.wait_timeout(std::time::Duration::from_secs(60)).unwrap();
     assert_eq!(status.progress.phase, Phase::Completed);
     assert_eq!(job.frame().unwrap().unwrap().info.scene_generation, 12);
+}
+
+/// A stand-in for an installed (GPU) executor: Final / Image / PNG, progressive, one PNG byte
+/// per step; panics while starting when asked to.
+struct Stub {
+    id: &'static str,
+    panic_on_begin: bool,
+}
+struct StubWork(u32);
+impl ImageWork for StubWork {
+    fn step(&mut self, _units: usize) -> Result<TaskPoll> {
+        self.0 += 1;
+        if self.0 < 3 {
+            Ok(TaskPoll::Pending(Progress { phase: Phase::Running, done: u64::from(self.0), total: 3 }))
+        } else {
+            Ok(TaskPoll::Complete(vec![7]))
+        }
+    }
+}
+impl ImageExecutor for Stub {
+    fn descriptor(&self) -> Result<ExecutorDescriptor> {
+        Ok(ExecutorDescriptor {
+            id: ExecutorId::new(self.id).unwrap(),
+            availability: Availability::Available,
+            profiles: vec![crate::RenderProfile {
+                mode: crate::RenderMode::Final,
+                operation: RenderOperation::Image,
+                formats: vec![RenderFormat::Png],
+                features: vec![RenderFeature::Pbr, RenderFeature::Progressive],
+            }],
+            limits: crate::RenderLimits::default(),
+            scratch: crate::ScratchLayout::CPU_RASTER,
+        })
+    }
+    fn admit(&self, scene: &ProductScene, request: &ImageRequest) -> Result<Admission> {
+        crate::job::admit(scene, &ImageRequest { mode: crate::RenderMode::Preview, ..request.clone() })
+    }
+    fn begin(&self, _scene: ProductScene, _request: ImageRequest, _cancel: CancelToken) -> Result<Box<dyn ImageWork>> {
+        assert!(!self.panic_on_begin, "stub executor panics while starting");
+        Ok(Box::new(StubWork(0)))
+    }
+}
+
+#[test]
+fn installed_executors_are_resolved_by_mode_and_features_strictly() {
+    let host = CpuHost::cooperative_with(vec![Arc::new(Stub { id: "gpu-stub", panic_on_begin: false })]).unwrap();
+    let ids: Vec<_> = host.descriptors().unwrap().into_iter().map(|d| d.id).collect();
+    assert_eq!(ids.iter().map(ExecutorId::as_str).collect::<Vec<_>>(), ["cpu-product", "gpu-stub"]);
+    assert_eq!(host.descriptor().unwrap().id.as_str(), "cpu-product", "the single-descriptor API still names the CPU executor");
+    let final_request = ImageRequest { mode: crate::RenderMode::Final, samples: Some(3), exposure_ev: 1.0, ..request() };
+    let job = host.submit(id(1, 1), 5, empty(), final_request.clone()).unwrap();
+    assert_eq!(job.status().unwrap().resolved.executor.as_str(), "gpu-stub");
+    drain(&host);
+    let frame = job.frame().unwrap().unwrap();
+    assert_eq!((frame.png(), frame.info.executor.as_str()), (&[7u8][..], "gpu-stub"));
+    // Preview stays on the CPU executor; it refuses what it cannot honour instead of dropping it.
+    let preview = host.submit(id(1, 2), 5, empty(), request()).unwrap();
+    assert_eq!(preview.status().unwrap().resolved.executor.as_str(), "cpu-product");
+    drain(&host);
+    let sampled = ImageRequest { samples: Some(4), ..request() };
+    assert!(host.submit(id(1, 3), 5, empty(), sampled).err().unwrap().message.contains("Progressive"));
+    let lit = ImageRequest { exposure_ev: 1.0, ..request() };
+    assert_eq!(host.submit(id(1, 4), 5, empty(), lit).err().unwrap().code, ErrorCode::InvalidRequest);
+    // Only the built-in host has no final executor.
+    assert!(CpuHost::cooperative().submit(id(1, 5), 5, empty(), final_request).is_err());
+    // Duplicate IDs and viewport profiles are refused when the host is built.
+    assert!(CpuHost::cooperative_with(vec![Arc::new(Stub { id: "cpu-product", panic_on_begin: false })]).is_err());
+    assert!(
+        CpuHost::cooperative_with(vec![Arc::new(Stub { id: "gpu-a", panic_on_begin: false }), Arc::new(Stub { id: "gpu-a", panic_on_begin: false })])
+            .is_err()
+    );
+}
+
+#[test]
+fn an_executor_panicking_while_starting_fails_its_job_and_the_host_survives() {
+    let host = CpuHost::cooperative_with(vec![Arc::new(Stub { id: "gpu-stub", panic_on_begin: true })]).unwrap();
+    let job = host.submit(id(1, 1), 1, empty(), ImageRequest { mode: crate::RenderMode::Final, ..request() }).unwrap();
+    drain(&host);
+    let status = job.status().unwrap();
+    assert_eq!(status.progress.phase, Phase::Failed);
+    assert_eq!(status.error.unwrap().code, ErrorCode::Internal);
+    assert_eq!(host.admitted_bytes(), 0);
+    let healthy = host.submit(id(1, 2), 1, empty(), request()).unwrap();
+    drain(&host);
+    assert_eq!(healthy.status().unwrap().progress.phase, Phase::Completed);
+}
+
+#[test]
+fn older_requests_without_the_progressive_fields_still_deserialize() {
+    let old: ImageRequest = serde_json::from_value(serde_json::json!({
+        "camera": Camera::default(), "width": 8, "height": 4, "background": [1, 2, 3], "transparent_background": false
+    }))
+    .unwrap();
+    assert_eq!((old.mode, old.samples, old.environment_intensity), (crate::RenderMode::Preview, None, 1.0));
+    assert!(old.neutral_lighting());
 }

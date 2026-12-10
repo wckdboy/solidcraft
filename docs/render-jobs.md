@@ -5,7 +5,9 @@ R4a adds bounded CPU preview images to the Render workspace. The installed `buil
 HDRI, exposure, final mode or EXR; those requests fail explicitly. The subsequent
 [opaque PBR consumer](render-opaque-pbr.md) adds opt-in direct-lit surfaces through
 the same host. Legacy scalar looks and the Design snapshot renderer retain their
-existing shading.
+existing shading. Applications can install further image executors in the same host
+(`CpuHost::for_platform_with`); the [GPU path tracer](render-pathtrace.md) adds Final / Image /
+PNG this way, and the CLI's `render --mode final` uses it.
 
 ## One command path
 
