@@ -672,3 +672,78 @@ fn four_and_five_k_viewports_preview_downscaled_within_the_limits() {
     }
     assert_eq!(preview_size(None, (5120, 2880)), (5120, 2880), "no executor: resolution reports it");
 }
+
+/// A host's progressive final executor, as far as the Render panel sees it: its descriptor.
+struct FakeTracer {
+    available: bool,
+}
+
+impl solidcraft_engine::render::job::ImageExecutor for FakeTracer {
+    fn descriptor(&self) -> solidcraft_engine::render::job::Result<ExecutorDescriptor> {
+        let mut d = host_executor(4096, true, 1)
+            .map_err(|e| solidcraft_engine::render::job::JobError::new(solidcraft_engine::render::job::ErrorCode::Internal, e))?;
+        d.id = ExecutorId::new("fake-tracer")
+            .map_err(|e| solidcraft_engine::render::job::JobError::new(solidcraft_engine::render::job::ErrorCode::Internal, e.to_string()))?;
+        d.availability = if self.available { Availability::Available } else { Availability::Unavailable { reason: "no GPU".into() } };
+        d.profiles = vec![RenderProfile {
+            mode: RenderMode::Final,
+            operation: RenderOperation::Image,
+            formats: vec![solidcraft_engine::render::RenderFormat::Png],
+            features: vec![solidcraft_engine::render::RenderFeature::Pbr, solidcraft_engine::render::RenderFeature::Progressive],
+        }];
+        Ok(d)
+    }
+    fn admit(
+        &self,
+        _: &ProductScene,
+        _: &solidcraft_engine::render::job::ImageRequest,
+    ) -> solidcraft_engine::render::job::Result<solidcraft_engine::render::job::Admission> {
+        Err(solidcraft_engine::render::job::JobError::new(solidcraft_engine::render::job::ErrorCode::HostUnavailable, "fake"))
+    }
+    fn begin(
+        &self,
+        _: ProductScene,
+        _: solidcraft_engine::render::job::ImageRequest,
+        _: solidcraft_engine::render::job::CancelToken,
+    ) -> solidcraft_engine::render::job::Result<Box<dyn solidcraft_engine::render::job::ImageWork>> {
+        Err(solidcraft_engine::render::job::JobError::new(solidcraft_engine::render::job::ErrorCode::HostUnavailable, "fake"))
+    }
+}
+
+fn app_with_tracer(available: Option<bool>) -> crate::SolveApp {
+    let mut app = crate::SolveApp::new(Session::default(), Default::default());
+    let extra: Vec<Arc<dyn solidcraft_engine::render::job::ImageExecutor>> =
+        available.map(|a| Arc::new(FakeTracer { available: a }) as Arc<dyn solidcraft_engine::render::job::ImageExecutor>).into_iter().collect();
+    app.render_workspace.image_host = Some(solidcraft_engine::render::job::CpuHost::cooperative_with(extra).unwrap());
+    app
+}
+
+#[test]
+fn path_traced_images_ask_the_final_executor_for_their_samples_only_when_it_can_run() {
+    // No final executor: nothing to choose, and the image is the preview.
+    let mut none = app_with_tracer(None);
+    assert_eq!(final_executor(&none), None);
+    none.render_workspace.view.path_traced = true;
+    let p = image_params(&none);
+    assert_eq!(p["settings"]["mode"], "preview");
+    assert!(p.get("samples").is_none());
+
+    // Available: Final mode with the chosen samples, clamped to the request's limit.
+    let mut app = app_with_tracer(Some(true));
+    assert_eq!(final_executor(&app), Some(Ok(())));
+    assert_eq!(image_params(&app)["settings"]["mode"], "preview", "off by default");
+    app.render_workspace.view.path_traced = true;
+    app.render_workspace.view.samples = 512;
+    let p = image_params(&app);
+    assert_eq!(p["settings"]["mode"], "final");
+    assert_eq!(p["samples"], 512);
+    app.render_workspace.view.samples = u32::MAX;
+    assert_eq!(image_params(&app)["samples"], MAX_SAMPLES);
+    assert_eq!(app.render_workspace.view.draft.mode, RenderMode::Preview, "the saved setup stays a preview");
+
+    // Listed but unavailable: says why, and never sends a Final request.
+    let mut off = app_with_tracer(Some(false));
+    assert_eq!(final_executor(&off), Some(Err("no GPU".into())));
+    off.render_workspace.view.path_traced = true;
+    assert_eq!(image_params(&off)["settings"]["mode"], "preview");
+}

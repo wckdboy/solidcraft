@@ -43,11 +43,65 @@ pub struct ViewState {
     completed: Option<solidcraft_engine::render::job::JobId>,
     transparent: bool,
     overwrite: bool,
+    /// Render the image with the host's progressive final executor (a path tracer) instead of
+    /// the preview. Not saved in the setup: a document stays renderable where there is no GPU.
+    path_traced: bool,
+    /// Samples per pixel for a path-traced image (the request's runtime `samples`).
+    samples: u32,
+}
+
+/// Samples per pixel a path-traced image starts with: clean enough for a look, quick on a tablet.
+pub const DEFAULT_SAMPLES: u32 = 128;
+/// The request's runtime limit (`render.start`).
+pub const MAX_SAMPLES: u32 = 65_536;
+
+/// The host's progressive final-image executor, if it installed one: `Ok` when it can run,
+/// `Err(reason)` when it is listed but unavailable (no GPU). `None`: the host has none.
+pub fn final_executor(app: &SolveApp) -> Option<Result<(), String>> {
+    let host = app.render_workspace.image_host.as_ref()?;
+    let descriptors = host.descriptors().ok()?;
+    let d = descriptors.iter().find(|d| {
+        d.profiles.iter().any(|p| {
+            p.mode == RenderMode::Final
+                && p.operation == RenderOperation::Image
+                && p.features.contains(&solidcraft_engine::render::RenderFeature::Progressive)
+        })
+    })?;
+    Some(match &d.availability {
+        Availability::Available => Ok(()),
+        Availability::Unavailable { reason } => Err(reason.clone()),
+    })
+}
+
+/// What a Preflight or Start of the image sends: the saved setup with this view's camera, in
+/// Final mode with its samples when path tracing is chosen and available.
+fn image_params(app: &SolveApp) -> serde_json::Value {
+    let view = &app.render_workspace.view;
+    let mut settings = RenderSetup { camera: app.cam, ..view.draft.clone() };
+    let traced = view.path_traced && matches!(final_executor(app), Some(Ok(())));
+    if traced {
+        settings.mode = RenderMode::Final;
+    }
+    let mut params = json!({"settings":settings,"transparent_background":view.transparent});
+    if traced {
+        params["samples"] = json!(view.samples.clamp(1, MAX_SAMPLES));
+    }
+    params
 }
 
 impl Default for ViewState {
     fn default() -> Self {
-        Self { name: "Studio".into(), draft: RenderSetup::default(), dirty: false, job: None, completed: None, transparent: false, overwrite: false }
+        Self {
+            name: "Studio".into(),
+            draft: RenderSetup::default(),
+            dirty: false,
+            job: None,
+            completed: None,
+            transparent: false,
+            overwrite: false,
+            path_traced: false,
+            samples: DEFAULT_SAMPLES,
+        }
     }
 }
 
@@ -287,13 +341,36 @@ fn image_controls(app: &mut SolveApp, ui: &mut egui::Ui) {
             app.render_workspace.view.dirty = true;
         }
     }
+    match final_executor(app) {
+        None => app.render_workspace.view.path_traced = false,
+        Some(available) => {
+            let label = app.tr("render.image_path_traced").to_string();
+            let enabled = available.is_ok();
+            ui.add_enabled_ui(enabled, |ui| {
+                crate::ui_kit::checkbox(ui, &label, &mut app.render_workspace.view.path_traced);
+            });
+            match available {
+                Err(reason) => {
+                    app.render_workspace.view.path_traced = false;
+                    ui.small(format!("{} {reason}", app.tr("render.image_path_traced_unavailable")));
+                }
+                Ok(()) if app.render_workspace.view.path_traced => {
+                    ui.small(app.tr("render.image_path_traced_help"));
+                    ui.horizontal(|ui| {
+                        ui.label(app.tr("render.image_samples"));
+                        crate::ui_kit::number_field(ui, &mut app.render_workspace.view.samples, 1..=MAX_SAMPLES, 1.0, "");
+                    });
+                }
+                Ok(()) => {}
+            }
+        }
+    }
     let transparent_label = app.tr("render.image_transparent").to_string();
     crate::ui_kit::checkbox(ui, &transparent_label, &mut app.render_workspace.view.transparent);
-    if crate::ui_kit::button(ui, app.tr("cmd.render_preflight"), crate::ui_kit::Button::Normal).clicked() {
-        let settings = RenderSetup { camera: app.cam, ..app.render_workspace.view.draft.clone() };
-        if app.run("render.preflight", json!({"settings":settings,"transparent_background":app.render_workspace.view.transparent})).is_ok() {
-            app.set_status(app.tr("render.image_supported").to_string(), false);
-        }
+    if crate::ui_kit::button(ui, app.tr("cmd.render_preflight"), crate::ui_kit::Button::Normal).clicked()
+        && app.run("render.preflight", image_params(app)).is_ok()
+    {
+        app.set_status(app.tr("render.image_supported").to_string(), false);
     }
     let mut busy = false;
     if let Some(job) = app.render_workspace.view.job {
@@ -341,12 +418,11 @@ fn image_controls(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         }
     }
-    if crate::ui_kit::button(ui, app.tr("render.image_start"), crate::ui_kit::Button::Enabled(!busy)).clicked() {
-        let settings = RenderSetup { camera: app.cam, ..app.render_workspace.view.draft.clone() };
-        if let Ok(reply) = app.run("render.start", json!({"settings":settings,"transparent_background":app.render_workspace.view.transparent})) {
-            app.render_workspace.view.job = serde_json::from_value(reply["job"].clone()).ok();
-            ui.ctx().request_repaint();
-        }
+    if crate::ui_kit::button(ui, app.tr("render.image_start"), crate::ui_kit::Button::Enabled(!busy)).clicked()
+        && let Ok(reply) = app.run("render.start", image_params(app))
+    {
+        app.render_workspace.view.job = serde_json::from_value(reply["job"].clone()).ok();
+        ui.ctx().request_repaint();
     }
     let overwrite_label = app.tr("render.image_overwrite").to_string();
     crate::ui_kit::checkbox(ui, &overwrite_label, &mut app.render_workspace.view.overwrite);
