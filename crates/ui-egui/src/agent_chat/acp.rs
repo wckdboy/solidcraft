@@ -78,6 +78,12 @@ inspect_design. Prefer one `batch` over many small calls. Saving, opening or exp
 the chat, and each message allows a limited number of changes. Don't use shell or file tools: work through the SolidCraft tools. \
 Keep answers short.";
 
+/// What a remote agent's session is told instead of [`SYSTEM_NOTE`]: SolidCraft's tools are not
+/// offered over a remote connection yet (docs/agent-chat.md, "Remote agent").
+pub const REMOTE_NOTE: &str = "You are running as the assistant of SolidCraft, a parametric 3D CAD application, connected remotely. \
+SolidCraft's design tools are not available in this session: you can't read or change the open design. Answer with text (and \
+step-by-step instructions the user can follow in SolidCraft). Keep answers short.";
+
 /// The Claude Code adapter's own tools that reach the computer rather than the design: turned off
 /// for the session (`_meta.claudeCode.options.disallowedTools`), so it works through SolidCraft's.
 pub const CLAUDE_DISALLOWED_TOOLS: &[&str] =

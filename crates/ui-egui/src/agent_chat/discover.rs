@@ -343,6 +343,10 @@ fn login_of(k: &Known, home: Option<&Path>) -> Login {
 
 /// Look for every known agent. Blocking (each probe has a time limit): run it off the UI thread.
 pub fn detect() -> Detection {
+    // Where programs can't be started (iPad) there is nothing to look for, or to offer to install.
+    if !super::agents::CAN_START_PROGRAMS {
+        return Detection::default();
+    }
     detect_in(&search_dirs(), home().as_deref())
 }
 

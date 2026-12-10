@@ -1721,3 +1721,116 @@ fn add_agent_opens_its_dialog_from_home() {
     assert!(h.app.agent_chat.settings.add.is_some(), "Add agent opened its dialog");
     assert!(handle_at("ai_add:add").is_some(), "the dialog is drawn over Home");
 }
+
+/// A tiny ACP agent behind a WebSocket on this computer: it answers `initialize`, `session/new`
+/// and a prompt (whose reply streams in two chunks, after a malformed line and a binary frame it
+/// must survive), and reports what it received and the handshake's `Authorization`.
+fn remote_agent() -> (agents::WsEndpoint, std::sync::mpsc::Receiver<(Option<String>, Vec<Value>)>) {
+    use tungstenite::Message;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let auth = Arc::new(std::sync::Mutex::new(None));
+        let mut ws = tungstenite::accept_hdr(stream, ws::tests::NoteAuth(auth.clone())).unwrap();
+        let mut got = Vec::new();
+        while let Ok(m) = ws.read() {
+            let Message::Text(t) = m else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+            let id = v["id"].clone();
+            let reply = |result: Value| Message::text(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string());
+            match v["method"].as_str().unwrap_or("") {
+                "initialize" => {
+                    ws.send(Message::text("this is not json")).unwrap();
+                    ws.send(Message::binary(vec![1u8, 2, 3])).unwrap();
+                    ws.send(reply(json!({"protocolVersion": 1, "agentInfo": {"name": "far-agent", "version": "9"}}))).unwrap();
+                }
+                "session/new" => ws.send(reply(json!({"sessionId": "remote-1"}))).unwrap(),
+                "session/prompt" => {
+                    for chunk in ["Hello ", "from afar"] {
+                        let u = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}});
+                        let n = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "remote-1", "update": u}});
+                        ws.send(Message::text(n.to_string())).unwrap();
+                    }
+                    ws.send(reply(json!({"stopReason": "end_turn"}))).unwrap();
+                }
+                _ => {}
+            }
+            got.push(v);
+        }
+        let _ = tx.send((auth.lock().unwrap().clone(), got));
+    });
+    (agents::parse_ws_url(&format!("ws://127.0.0.1:{port}/acp")).unwrap(), rx)
+}
+
+/// The whole ACP client over a WebSocket: the remote agent becomes ready, a message is answered
+/// with streamed text, the token went in the handshake, and the session got no MCP server (the
+/// bridge is a program on this computer) and the remote note.
+#[test]
+fn a_remote_agent_over_a_websocket_answers_a_message() {
+    let (endpoint, received) = remote_agent();
+    let dir = std::env::temp_dir().join(format!("sc-agent-chat-remote-{}", std::process::id()));
+    let bridge = Some(acp::McpBridge { cli: "/nonexistent/solidcraft-cli".into(), port: 1 });
+    let start = backend::StartContext { cwd: dir, bridge, tools: None, wake: Box::new(|| {}) };
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+    app.agent_chat.backend = Some(Box::new(acp_client::AcpBackend::start_remote(&endpoint, Some("t0ken"), start).unwrap()));
+    app.agent_chat.state = Some(State::Starting);
+    let ctx = crate::fonts::test_context();
+    let until = |app: &mut SolveApp, what: &str, done: &dyn Fn(&SolveApp) -> bool| {
+        let t = std::time::Instant::now();
+        while !done(app) {
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "timed out waiting for {what}");
+            poll(app, &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    until(&mut app, "the remote agent to be ready", &|a| a.agent_chat.state() == State::Ready);
+    assert!(app.agent_chat.agent.contains("far-agent"), "{}", app.agent_chat.agent);
+    send(&mut app, &ctx, "hi there".into());
+    until(&mut app, "the answer", &|a| a.agent_chat.state() == State::Ready && a.agent_chat.turn.is_none());
+    let answer: Vec<&str> =
+        app.agent_chat.items.iter().filter_map(|i| if let Item::Agent { text, .. } = i { Some(text.as_str()) } else { None }).collect();
+    assert_eq!(answer, ["Hello from afar"]);
+    disconnect(&mut app);
+    let (auth, got) = received.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    assert_eq!(auth.as_deref(), Some("Bearer t0ken"));
+    let methods: Vec<&str> = got.iter().filter_map(|v| v["method"].as_str()).collect();
+    // Stopping the chat cancels whatever may run, as for a local agent.
+    assert_eq!(methods, ["initialize", "session/new", "session/prompt", "session/cancel"]);
+    assert_eq!(got[1]["params"]["mcpServers"], json!([]), "no local bridge for a remote agent");
+    assert_eq!(got[1]["params"]["_meta"]["systemPrompt"]["append"], json!(acp::REMOTE_NOTE));
+    assert_eq!(got[2]["params"]["prompt"][0]["text"], json!("hi there"));
+}
+
+/// The remote agent vanishing mid-conversation ends the chat's connection with a reason, and a
+/// bad URL is refused before anything starts; neither panics.
+#[test]
+fn a_remote_agent_that_goes_away_or_a_bad_url_ends_cleanly() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        // Reads the initialize, answers half a message, then drops the TCP connection.
+        let _ = ws.read();
+        let _ = ws.send(tungstenite::Message::text("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"agentInfo\":"));
+        let _ = ws.flush();
+    });
+    let endpoint = agents::parse_ws_url(&format!("ws://127.0.0.1:{port}")).unwrap();
+    let start = || backend::StartContext { cwd: std::env::temp_dir(), bridge: None, tools: None, wake: Box::new(|| {}) };
+    let mut b = acp_client::AcpBackend::start_remote(&endpoint, None, start()).unwrap();
+    let t = std::time::Instant::now();
+    let ended = loop {
+        assert!(t.elapsed() < std::time::Duration::from_secs(20), "the connection never ended");
+        if let Some(Event::Exited { tail }) = b.poll().into_iter().find(|e| matches!(e, Event::Exited { .. })) {
+            break tail;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert!(!ended.concat().is_empty());
+    b.shutdown(true);
+    assert!(agents::parse_ws_url("http://example.com").is_err());
+    let plain = agents::parse_ws_url("ws://agent.example.com/").unwrap();
+    assert!(acp_client::AcpBackend::start_remote(&plain, Some("secret"), start()).is_err(), "no token over plain ws to another computer");
+}

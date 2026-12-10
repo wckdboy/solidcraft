@@ -7,7 +7,8 @@ design that's open. A coding agent runs on your computer under **your own accoun
 agent: SolidCraft doesn't sell or proxy a model and needs no key for it. An endpoint's key, if
 it needs one, goes into your system keychain, never into SolidCraft's settings.
 
-Desktop app only.
+Desktop app, and the iPad app with remote agents and model APIs only (see
+[Where programs can't be started](#where-programs-cant-be-started)). Not in the web build.
 
 ## Turning it on and off
 
@@ -174,6 +175,8 @@ Grok Build also supports `XAI_API_KEY` for users who choose API authentication.
 - **Installed agent:** your own entry for an installed agent, for example with other arguments.
 - **Custom command:** any other program that speaks ACP on stdin and stdout, such as
   `my-agent --acp`. SolidCraft starts it directly, not through a shell.
+- **Remote agent:** an agent that speaks ACP over a WebSocket, on another computer or a server:
+  its `ws://` or `wss://` URL and an optional token. See [Remote agent](#remote-agent).
 - **OpenAI-compatible API:** a preset (Ollama `http://localhost:11434/v1`, LM Studio
   `http://localhost:1234/v1`, OpenAI) or a custom URL, the model name, and an optional key.
   The key goes into the system keychain (Keychain on macOS, Credential Manager on Windows, the
@@ -181,6 +184,74 @@ Grok Build also supports `XAI_API_KEY` for users who choose API authentication.
   endpoint for its models. For these agents SolidCraft runs the conversation itself, with the
   same tools, limits and questions as for a coding agent, and at most 24 model requests per
   message.
+
+## Remote agent
+
+A remote agent is an ACP agent that SolidCraft reaches over a WebSocket instead of starting it
+as a program: the same JSON-RPC messages a local agent reads on its standard input and writes on
+its standard output, one message per WebSocket text frame. Use it for an agent that runs on
+another computer or a server, and on devices that can't start programs (iPad).
+
+Add it under **Add agent… → Remote agent**:
+
+- **WebSocket URL:** `wss://host[:port]/path` (or `ws://`). No user name or password in the URL
+  and no `#fragment`; the default ports are 443 (`wss://`) and 80 (`ws://`).
+- **Token** (optional): sent once, in the WebSocket handshake, as `Authorization: Bearer <token>`.
+  It goes into the system keychain the host app provides (on the desktop: Keychain on macOS,
+  Credential Manager on Windows, the Secret Service on Linux), never into SolidCraft's settings, and never into a message or
+  error. Where the host app provides no keychain, the field is off: an agent that needs no token
+  still works.
+- **Test** connects, says hello (`initialize`), opens a session and closes the connection.
+
+Security:
+
+- **Prefer `wss://`.** `ws://` is unencrypted: anyone on the network path can read the
+  conversation. A token is only ever sent over `wss://` or to this computer (`localhost`,
+  `127.0.0.1`, `[::1]`); SolidCraft refuses to add or connect otherwise.
+- `wss://` certificates are checked by the operating system (rustls with the platform verifier),
+  as for the update check. Self-signed certificates are not accepted unless the system trusts
+  them.
+- Messages from the agent are limited to 8 MB, like a local agent's lines; a larger one closes
+  the connection. Binary frames are ignored.
+- Error messages name only the host and port, never the URL's path or query (which may carry a
+  secret).
+
+### What a remote agent can and can't do
+
+- It can do everything a conversation does: stream text and thoughts, report tool calls and its
+  plan, ask its own permission questions, offer its modes and models, and ask to sign in with its
+  own methods.
+- **It gets no SolidCraft tools yet.** A local agent reaches the design through the
+  `solidcraft-app` MCP server, which is `solidcraft-cli mcp --connect` started *on this computer*
+  against the chat's control endpoint on a local port. A remote agent can't start that program and
+  can't reach that port, so its session gets `mcpServers: []`, and its system note says that the
+  design tools are not available. It can't read or change the open design; it answers with text.
+- Its session's `cwd` is SolidCraft's own empty working folder on this device, as for a local
+  agent; a remote agent should treat it as a hint and use a workspace of its own.
+
+Follow-up (not built): offering the design tools to a remote agent. The contract it would follow:
+
+1. SolidCraft serves the same MCP tools (`list_commands`, `batch`, `execute`, `inspect_design`,
+   `measure`, `screenshot`, `set_parameter`, `undo`, …) through the chat's own gate, limits and
+   approvals, exactly as for a local agent.
+2. Transport, preferred: MCP over the same WebSocket, so nothing new listens on the network. The
+   session's `mcpServers` names one server `solidcraft-app` of a type the agent advertises in
+   `agentCapabilities` (an "MCP over ACP" transport), and MCP's JSON-RPC messages travel as ACP
+   requests and notifications between agent and client on the open connection.
+3. Alternative: ACP's `http` MCP server type (when the agent advertises
+   `mcpCapabilities.http`), pointing at an MCP endpoint SolidCraft serves. That needs a listener
+   reachable from the agent, TLS and per-session credentials, so it is the second choice.
+4. Until then, model APIs on the iPad also run without design tools: their tool loop starts the
+   same `solidcraft-cli` program.
+
+## Where programs can't be started
+
+iPadOS doesn't let an app start other programs. There:
+
+- agents found on the computer (Claude Code, Codex, …) and **Custom command** agents aren't
+  offered, nothing is looked for, and the panel and the AI page say why;
+- **Remote agent** and **OpenAI-compatible API** work as on the desktop (a model API without the
+  design tools, see above). Agents added as commands on a desktop stay in the settings, hidden.
 
 ## Signing in
 
@@ -270,7 +341,8 @@ every program it started (the CLI it wraps, its MCP server) are stopped.
 
 ## Privacy
 
-Nothing goes anywhere except to the agent you run, or the endpoint you added. SolidCraft starts
+Nothing goes anywhere except to the agent you run, the remote agent you added, or the endpoint
+you added. SolidCraft starts
 a coding agent as a program on your computer and talks to it over its standard input and
 output. What the agent sends to its own service, under your account and that service's terms,
 is between you and that service, exactly as when you use the agent in a terminal. SolidCraft

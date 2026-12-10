@@ -3,11 +3,15 @@
 //! SolidCraft's MCP server, bridged to this window, as its way to read and change the open design
 //! (docs/agent-chat.md, docs/design/in-app-agent-chat.md).
 //!
-//! Desktop only: the agent is a child process. Off unless turned on in Preferences. SolidCraft
-//! never handles the agent's credentials: an agent that needs a login says so, and the panel
-//! shows the agent's own login command for the user to run.
+//! Desktop, where the agent is a child process or a remote agent over a WebSocket, and the iPad
+//! app, where only remote agents and model APIs work (programs can't be started there). Off
+//! unless turned on in Preferences. SolidCraft never handles the agent's credentials: an agent
+//! that needs a login says so, and the panel shows the agent's own login command for the user to
+//! run.
 //!
-//! - `backend.rs`: the [`backend::ChatBackend`] seam; `acp_client.rs` is the ACP backend.
+//! - `backend.rs`: the [`backend::ChatBackend`] seam; `acp_client.rs` is the ACP backend, over a
+//!   [`transport::Transport`]: the agent's stdin/stdout (`process.rs`) or a WebSocket to a remote
+//!   agent (`ws.rs`), which is all that works where programs can't be started (iPad).
 //! - `gate.rs`: what the agent's tool requests may do (run, ask the user first, or never).
 //! - `panel.rs`: the panel itself (docking, minimising, the picker, the conversation).
 //! - Here: the conversation, turns (each one undoes as one step), and the requests waiting for
@@ -35,6 +39,10 @@ pub mod paste;
 #[cfg(not(target_arch = "wasm32"))]
 mod process;
 pub mod settings;
+#[cfg(not(target_arch = "wasm32"))]
+mod transport;
+#[cfg(not(target_arch = "wasm32"))]
+mod ws;
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -741,8 +749,8 @@ pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
         app.agent_chat.notice(tr("ui.agent_chat_none_found"), true);
         return;
     };
-    // An API agent's key comes from the keychain for this connection only.
-    let key = if entry.kind == agents::Kind::Api && entry.key {
+    // An API agent's key (a remote agent's token) comes from the keychain for this connection only.
+    let key = if matches!(entry.kind, agents::Kind::Api | agents::Kind::Remote) && entry.key {
         match app.services.secrets.as_ref().map(|s| s.get(&entry.id)) {
             Some(Ok(k)) => k,
             Some(Err(e)) => {
@@ -786,6 +794,9 @@ pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
             .map(|b| Box::new(b) as Box<dyn ChatBackend>),
             None => Err(tr("ui.ai_no_http").to_string()),
         },
+        agents::Kind::Remote => agents::parse_ws_url(&entry.base_url)
+            .and_then(|endpoint| acp_client::AcpBackend::start_remote(&endpoint, key.as_deref(), start))
+            .map(|b| Box::new(b) as Box<dyn ChatBackend>),
     };
     match started {
         Ok(b) => {
@@ -1517,6 +1528,15 @@ pub fn set_mode(app: &mut SolveApp, mode: &str) {
     }
 }
 
+/// The id prefix of an agent the user adds: `custom-1`, `api-1`, `remote-1`.
+fn id_prefix(kind: agents::Kind) -> &'static str {
+    match kind {
+        agents::Kind::Acp => "custom",
+        agents::Kind::Api => "api",
+        agents::Kind::Remote => "remote",
+    }
+}
+
 /// `ui.agent_chat` on the control channel (tests and screenshots): `enabled`, `command`, `open`,
 /// `side`, `minimized`, `width`, `refresh`, `connect`, `stop`, `attach` (a file's path, for the
 /// next message), `remove_file` (index), `send`, `attach_view`, `permission` (an option id, or
@@ -1537,7 +1557,7 @@ pub fn control(app: &mut SolveApp, ctx: &egui::Context, p: &Value) -> Result<Val
     if let Some(a) = p.get("add_agent") {
         let mut c: agents::AgentConfig = serde_json::from_value(a.clone()).map_err(|e| format!("add_agent: {e}"))?;
         if c.id.is_empty() {
-            c.id = agents::new_id(&app.preferences, if c.kind == agents::Kind::Api { "api" } else { "custom" });
+            c.id = agents::new_id(&app.preferences, id_prefix(c.kind));
         }
         c.key = false;
         app.preferences.agents.retain(|x| x.id != c.id);
@@ -1560,7 +1580,8 @@ pub fn control(app: &mut SolveApp, ctx: &egui::Context, p: &Value) -> Result<Val
                     "installed" => settings::AddKind::Installed,
                     "custom" => settings::AddKind::Custom,
                     "api" => settings::AddKind::Api,
-                    _ => return Err("add_dialog must be installed, custom, api or false".into()),
+                    "remote" => settings::AddKind::Remote,
+                    _ => return Err("add_dialog must be installed, custom, api, remote or false".into()),
                 };
                 settings::open_add(app);
                 if let Some(a) = app.agent_chat.settings.add.as_mut() {
@@ -1700,7 +1721,7 @@ pub fn status(app: &SolveApp) -> Value {
         "features": app.preferences.ai_features,
         "toolbarButton": app.preferences.ai_toolbar_button,
         "permissions": app.preferences.ai_permissions.id(),
-        "agents": agents::entries(app).iter().map(|e| json!({"id": e.id, "name": e.name, "kind": if e.kind == agents::Kind::Api { "api" } else { "acp" }, "found": e.found, "version": e.version, "login": e.login})).collect::<Vec<_>>(),
+        "agents": agents::entries(app).iter().map(|e| json!({"id": e.id, "name": e.name, "kind": match e.kind { agents::Kind::Api => "api", agents::Kind::Remote => "remote", agents::Kind::Acp => "acp" }, "found": e.found, "version": e.version, "login": e.login})).collect::<Vec<_>>(),
         "currentAgent": agents::current(app).map(|e| e.id),
         "models": c.models.iter().map(|m| json!({"id": m.id, "name": m.name, "description": m.description})).collect::<Vec<_>>(),
         "model": c.model,
