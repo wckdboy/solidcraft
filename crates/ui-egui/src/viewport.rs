@@ -5567,6 +5567,71 @@ mod tests {
         }
     }
 
+    /// A fingertip (`finger_pointer`) needs no Ctrl: its drag from empty space orbits in every
+    /// preset, with a tool on too; a tap still selects, a drag on geometry still drags it, and the
+    /// end of an orbit selects nothing. A mouse's plain drag there still doesn't orbit.
+    #[test]
+    fn a_finger_drag_from_empty_space_orbits_in_every_preset() {
+        for preset in crate::prefs::NAV_PRESETS.iter().map(|p| p.id) {
+            for action in ["orbit", "tool", "point", "click", "mouse"] {
+                let ctx = crate::fonts::test_context();
+                let mut app = hover_app(false);
+                app.preferences.nav = preset.into();
+                app.ui.show_origin = false;
+                app.finger_pointer = action != "mouse";
+                hover_frame(&mut app, &ctx, vec![]);
+                let point = projection(&app, app.viewport.rect.unwrap()).to_screen(Vec3::ZERO).unwrap();
+                let (start, end) = match action {
+                    "point" => (point, point + vec2(30.0, 20.0)),
+                    "click" => (point, point),
+                    _ => (point - vec2(60.0, 60.0), point - vec2(20.0, 30.0)),
+                };
+                if action == "tool" {
+                    app.start("sketch.line");
+                }
+                let before = app.cam;
+                let undo = app.session.undo.len();
+                let none = egui::Modifiers::default();
+                hover_frame(
+                    &mut app,
+                    &ctx,
+                    vec![
+                        egui::Event::PointerMoved(start),
+                        egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: none },
+                    ],
+                );
+                hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(end)]);
+                hover_frame(&mut app, &ctx, vec![]);
+                let preset_orbits = crate::prefs::nav_mode(&app, crate::prefs::NavButton::Left, none) == Some(NavMode::Orbit);
+                match action {
+                    "orbit" | "tool" => {
+                        assert_ne!(app.cam, before, "{preset}: a finger drag on empty space orbits ({action})");
+                        assert!(app.viewport.boxsel.is_none(), "{preset}: no box selection while orbiting");
+                    }
+                    "point" => {
+                        assert_eq!(app.cam, before, "{preset}: a finger drag on sketch geometry is not an orbit");
+                        assert!(app.viewport.point_drag.is_some(), "{preset}: a finger still drags the point");
+                    }
+                    "mouse" if !preset_orbits => assert_eq!(app.cam, before, "{preset}: a mouse's plain drag doesn't orbit"),
+                    "click" => assert_eq!(app.cam, before, "{preset}: a tap does not orbit"),
+                    _ => {}
+                }
+                hover_frame(
+                    &mut app,
+                    &ctx,
+                    vec![egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: none }],
+                );
+                hover_frame(&mut app, &ctx, vec![]);
+                match action {
+                    "click" => assert!(!app.session.selection.is_empty(), "{preset}: a tap still selects"),
+                    "tool" => assert_eq!(app.session.undo.len(), undo, "{preset}: the orbit drag adds no geometry"),
+                    "orbit" => assert!(app.session.selection.is_empty(), "{preset}: the end of the orbit selects nothing"),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     #[test]
     fn openscad_left_drag_preserves_editing_and_selection() {
         for action in ["point", "box", "tool"] {
