@@ -150,6 +150,7 @@ the keychain, so SolidCraft doesn't guess there.
 | OpenCode | `npm install -g opencode-ai` (`opencode acp`) |
 | XAI Grok | [Grok Build installer](https://docs.x.ai/build/overview), then `grok login` (`grok agent stdio` speaks ACP) |
 | GitHub Copilot CLI, Qwen Code, goose | listed with their install command when missing |
+| Invincible | not released yet: see [amiriteorg/invincible-agent](https://github.com/amiriteorg/invincible-agent). Once installed, SolidCraft finds `invincible-agent` and starts `invincible-agent acp` |
 
 The panel lists agents that aren't installed with their install command and a **Copy** button.
 **Refresh** looks again after you install one. **Test** starts an agent briefly, asks it for a
