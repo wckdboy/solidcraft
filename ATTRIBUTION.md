@@ -17,6 +17,7 @@ Editable drawing code, native projects and shipped exports are collected under `
 | examples/render-studio.json | SolidCraft contributors | original procedural box/cylinder enclosure script for the integrated Render workspace | MIT OR Apache-2.0 |
 | examples/render-opaque-studio.json | SolidCraft contributors | original procedural sphere study varying opaque metal fraction and roughness independently; no external assets or engineering data | MIT OR Apache-2.0 |
 | crates/gpu/src/pbr.rs | SolidCraft contributors | original WGSL translation of SolidCraft's opaque surface and fixed studio reference, embedded as Rust source; no external shader code | MIT OR Apache-2.0 |
+| crates/pathtrace/src/pathtrace.wgsl | SolidCraft contributors | original WGSL path tracer (BVH traversal, SolidCraft's opaque BRDF, environment importance sampling, tone map) written from the published methods listed under "Path tracer methods"; no external shader code | MIT OR Apache-2.0 |
 | assets/icons/app/macos/source/SolidCraft.icon/icon.json | SolidCraft contributors | approved Icon Composer composition and appearance settings for the original SolidCraft artwork | MIT OR Apache-2.0 |
 | assets/icons/app/macos/source/SolidCraft.icon/Assets/02-grid.svg | SolidCraft contributors | original perspective grid with elliptical radial alpha, exported from VectorCraft | MIT OR Apache-2.0 |
 | assets/icons/app/macos/source/SolidCraft.icon/Assets/02-grid-dark.svg | SolidCraft contributors | original blue perspective grid with elliptical radial alpha, exported from VectorCraft for the Dark appearance | MIT OR Apache-2.0 |
@@ -511,6 +512,35 @@ MIT OR Apache-2.0. Metadata parsing still uses that library. The adapter makes r
 work cooperative and adds checked run lengths, zero-run rejection, width validation,
 header/input/radiance bounds and cancellation. Original licence texts are retained
 in THIRD-PARTY-LICENSES.txt; no images or artwork from that project are copied.
+
+## Path tracer methods
+
+`crates/pathtrace` (Rust and `pathtrace.wgsl`) is original code written from published
+descriptions of standard methods; no renderer's source was read or copied (in particular no
+GPL code). The methods and their sources:
+
+- Binned SAH hierarchy build: I. Wald, "On fast Construction of SAH-based Bounding Volume
+  Hierarchies", IEEE Symposium on Interactive Ray Tracing, 2007; cost model after
+  J. D. MacDonald and K. S. Booth, "Heuristics for ray tracing using space subdivision", 1990.
+- Ray/triangle test: T. Möller and B. Trumbore, "Fast, Minimum Storage Ray/Triangle
+  Intersection", Journal of Graphics Tools 2(1), 1997. Conservative slab distance after
+  M. Pharr, W. Jakob and G. Humphreys, *Physically Based Rendering*, 3rd edition, §3.9.2.
+- Surface response: SolidCraft's own opaque BRDF (docs/render-surface.md), with the GGX
+  distribution of B. Walter, S. Marschner, H. Li and K. Torrance, "Microfacet Models for
+  Refraction through Rough Surfaces", EGSR 2007.
+- Visible-normal sampling: E. Heitz, "Sampling the GGX Distribution of Visible Normals",
+  JCGT 7(4), 2018.
+- Multiple importance sampling (power heuristic): E. Veach and L. Guibas, "Optimally Combining
+  Sampling Techniques for Monte Carlo Rendering", SIGGRAPH 1995. Russian roulette: J. Arvo and
+  D. Kirk, "Particle Transport and Image Synthesis", SIGGRAPH 1990.
+- Environment importance sampling (piecewise-constant 2D distribution): *Physically Based
+  Rendering*, 3rd edition, §13.6.7 and §14.2.4.
+- Orthonormal basis: T. Duff et al., "Building an Orthonormal Basis, Revisited", JCGT 6(1), 2017.
+- Random numbers: M. Jarzynski and M. Olano, "Hash Functions for GPU Rendering", JCGT 9(3),
+  2020; M. E. O'Neill, "PCG: A Family of Simple Fast Space-Efficient Statistically Good
+  Algorithms for Random Number Generation", 2014.
+- Tone curve: K. Narkowicz, "ACES Filmic Tone Mapping Curve" (2016), a rational fit of the
+  ACES reference rendering transform; sRGB encoding per IEC 61966-2-1.
 
 ## File-format crates
 
