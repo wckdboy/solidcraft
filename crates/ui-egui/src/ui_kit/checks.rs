@@ -2,12 +2,22 @@
 use crate::theme::Tokens;
 use egui::{Rect, Response, Ui, pos2, vec2};
 
+/// The box's side in the touch layout: big enough to see under a fingertip. (Its row is the
+/// hit target and is already [`crate::theme::TOUCH_TARGET`] tall.)
+const TOUCH_BOX: f32 = 22.0;
+
+/// The box's side: `space_14`, or [`TOUCH_BOX`] in the touch layout.
+pub(super) fn box_size() -> f32 {
+    let t = Tokens::get();
+    if crate::theme::is_touch() { t.space_14.max(TOUCH_BOX) } else { t.space_14 }
+}
+
 /// Fixed logical size and pixel-aligned origin, independent of a caller's fonts or spacing.
 pub(super) fn box_at(ui: &Ui, center: egui::Pos2) -> Rect {
-    let t = Tokens::get();
+    let side = box_size();
     let ppp = ui.ctx().pixels_per_point();
-    let min = center - vec2(t.space_14, t.space_14) / 2.0;
-    Rect::from_min_size(pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp), vec2(t.space_14, t.space_14))
+    let min = center - vec2(side, side) / 2.0;
+    Rect::from_min_size(pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp), vec2(side, side))
 }
 
 /// One path for every tick, including menu rows. Mixed state uses a horizontal bar.
@@ -51,14 +61,15 @@ pub(crate) fn checkbox_indeterminate(ui: &mut Ui, label: &str, value: &mut bool,
     let font = egui::FontId::proportional(t.font_label);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), t.form_ink);
     let gap = if label.is_empty() { 0.0 } else { t.space_6 };
-    let width = (t.space_14 + gap + galley.size().x).max(ui.spacing().interact_size.y).min(super::metrics::dimension(ui.available_width()));
-    let height = ui.spacing().interact_size.y.max(t.space_14).max(galley.size().y);
+    let side = box_size();
+    let width = (side + gap + galley.size().x).max(ui.spacing().interact_size.y).min(super::metrics::dimension(ui.available_width()));
+    let height = ui.spacing().interact_size.y.max(side).max(galley.size().y);
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     if response.clicked() {
         *value = mixed || !*value;
         response.mark_changed();
     }
-    let square = box_at(ui, pos2(rect.left() + t.space_14 / 2.0, rect.center().y));
+    let square = box_at(ui, pos2(rect.left() + side / 2.0, rect.center().y));
     paint_box(ui, square, &response, *value, mixed && !response.changed());
     let text_rect = Rect::from_min_max(pos2((square.right() + gap).min(rect.right()), rect.top()), rect.max);
     super::text::paint_text(ui, text_rect, label, font, t.form_ink, false);

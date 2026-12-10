@@ -443,3 +443,26 @@ fn checkbox_accessibility_preserves_label_checked_and_mixed_metadata() {
         assert_eq!(after.selected, Some(true));
     }
 }
+
+/// Touch layout: the box grows to TOUCH_BOX, its row stays a full touch target, and the label
+/// still sits after the box.
+#[test]
+fn touch_layout_draws_a_larger_box_in_a_full_height_row() {
+    let measure = |touch: bool| {
+        crate::theme::set_touch(touch);
+        let ctx = crate::fonts::test_context();
+        crate::theme::apply(&ctx);
+        let row = std::cell::Cell::new(Rect::NOTHING);
+        let mut on = true;
+        frame(&ctx, vec![], &mut |ui: &mut Ui| row.set(checkbox(ui, "Option", &mut on).rect));
+        let side = box_size();
+        crate::theme::set_touch(false);
+        (row.get(), side)
+    };
+    let (desk_row, desk_side) = measure(false);
+    let (touch_row, touch_side) = measure(true);
+    assert_eq!(desk_side, Tokens::get().space_14);
+    assert_eq!(touch_side, TOUCH_BOX);
+    assert!(touch_row.height() >= crate::theme::TOUCH_TARGET, "{touch_row:?}");
+    assert!(touch_row.width() >= desk_row.width() + (TOUCH_BOX - desk_side) - 0.5, "{touch_row:?} vs {desk_row:?}");
+}
