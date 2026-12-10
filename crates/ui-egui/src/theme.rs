@@ -581,9 +581,9 @@ impl Tokens {
         for s in [&mut t.space_2, &mut t.space_3, &mut t.space_4, &mut t.space_6, &mut t.space_8, &mut t.space_10, &mut t.space_12] {
             *s *= 1.35;
         }
-        // Reading text only: ribbon and button labels keep their size, so they don't wrap or
+        // Reading text only: ribbon labels (font_label) and buttons keep their size, so they don't wrap or
         // truncate (their buttons are already a fingertip wide).
-        for f in [&mut t.font_small, &mut t.font_caption, &mut t.font_body, &mut t.font_label, &mut t.font_panel] {
+        for f in [&mut t.font_small, &mut t.font_caption, &mut t.font_body, &mut t.font_panel] {
             *f += 1.5;
         }
         t
