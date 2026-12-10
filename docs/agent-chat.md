@@ -241,8 +241,10 @@ Follow-up (not built): offering the design tools to a remote agent. The contract
 3. Alternative: ACP's `http` MCP server type (when the agent advertises
    `mcpCapabilities.http`), pointing at an MCP endpoint SolidCraft serves. That needs a listener
    reachable from the agent, TLS and per-session credentials, so it is the second choice.
-4. Until then, model APIs on the iPad also run without design tools: their tool loop starts the
-   same `solidcraft-cli` program.
+4. A model API (OpenAI-compatible) needs none of this: its tool loop runs in SolidCraft. Where
+   `solidcraft-cli` can't be started (the iPad), or isn't found, the same MCP server runs on a
+   thread of the app instead (`agent_chat/in_app.rs`), and its calls go straight into the chat's
+   endpoint channel: same tools, gate, limits and approvals, and no port is opened.
 
 ## Where programs can't be started
 
@@ -250,8 +252,8 @@ iPadOS doesn't let an app start other programs. There:
 
 - agents found on the computer (Claude Code, Codex, …) and **Custom command** agents aren't
   offered, nothing is looked for, and the panel and the AI page say why;
-- **Remote agent** and **OpenAI-compatible API** work as on the desktop (a model API without the
-  design tools, see above). Agents added as commands on a desktop stay in the settings, hidden.
+- **Remote agent** and **OpenAI-compatible API** work as on the desktop: a model API with the
+  design tools (run in the app, see above), a remote agent without them for now. Agents added as commands on a desktop stay in the settings, hidden.
 
 ## Signing in
 

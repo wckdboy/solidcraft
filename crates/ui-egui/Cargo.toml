@@ -55,6 +55,9 @@ arboard = { version = "3.6", default-features = false, features = ["image-data"]
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7"
+# The design tools for API agents where no `solidcraft-cli` can be started (the iPad app): the
+# same MCP server, run on a thread of the chat's own (agent_chat/in_app.rs).
+solidcraft-mcp = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # The offscreen viewport render test opens a device without a window.

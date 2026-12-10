@@ -1834,3 +1834,41 @@ fn a_remote_agent_that_goes_away_or_a_bad_url_ends_cleanly() {
     let plain = agents::parse_ws_url("ws://agent.example.com/").unwrap();
     assert!(acp_client::AcpBackend::start_remote(&plain, Some("secret"), start()).is_err(), "no token over plain ws to another computer");
 }
+
+/// Where `solidcraft-cli` can't start (the iPad), an API agent's tools run in this app: the MCP
+/// server on a thread, its calls through the chat's endpoint channel and gate. A box made through
+/// `execute` lands in the open design.
+#[test]
+fn in_app_tools_reach_the_design_through_the_gate() {
+    let (mut app, tx) = app_in_a_turn();
+    let mut mcp = in_app::start(tx, std::sync::Arc::new(|| {}));
+    let ask = |app: &mut SolveApp, id: u64, method: &str, params: Value| -> Value {
+        mcp.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        for _ in 0..500 {
+            // A window frame: the chat's gate, then the requests it let through.
+            frame(app);
+            if let Ok(transport::FromAgent::Line(l)) = mcp.from_agent.recv_timeout(std::time::Duration::from_millis(10)) {
+                let v: Value = serde_json::from_str(&l).unwrap();
+                if v["id"] == json!(id) {
+                    return v;
+                }
+            }
+        }
+        panic!("no answer to {method}");
+    };
+    let init =
+        ask(&mut app, 1, "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
+    assert!(init["result"]["serverInfo"].is_object(), "{init}");
+    let tools = ask(&mut app, 2, "tools/list", json!({}));
+    let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(names.contains(&"execute") && names.contains(&"batch"), "{names:?}");
+    let made = ask(
+        &mut app,
+        3,
+        "tools/call",
+        json!({"name": "execute", "arguments": {"command": "solid.box", "params": {"length": 10, "width": 20, "height": 30}}}),
+    );
+    assert_ne!(made["result"]["isError"], json!(true), "{made}");
+    assert_eq!(app.session.model.state().bodies.len(), 1, "the box is in the design the window shows");
+    mcp.shutdown(false);
+}
