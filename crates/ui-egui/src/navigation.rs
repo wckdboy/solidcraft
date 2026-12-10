@@ -437,7 +437,10 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
         // Ctrl+left drag from empty space orbits in every preset (Cmd on macOS). A Ctrl+click
         // still selects, and Ctrl on geometry still drags it without snapping.
         let ctrl_orbit = (mods.ctrl || mods.command) && !mods.shift && !mods.alt && empty_space(app);
-        app.viewport.primary_nav = preset.or(ctrl_orbit.then_some(NavMode::Orbit));
+        // A fingertip's drag from empty space orbits with no key at all: a touch screen has no
+        // Ctrl to hold, and one finger is how touch CAD apps turn the model.
+        let finger_orbit = app.finger_pointer && !mods.any() && empty_space(app);
+        app.viewport.primary_nav = preset.or((ctrl_orbit || finger_orbit).then_some(NavMode::Orbit));
     } else if !primary_down && !primary_released {
         app.viewport.primary_nav = None;
     }

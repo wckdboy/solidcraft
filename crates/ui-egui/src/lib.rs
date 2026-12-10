@@ -473,6 +473,10 @@ pub struct SolveApp {
     /// so no egui resize zones are laid out.
     pub native_resize_border: bool,
     /// macOS: the traffic lights sit over the application bar's left end.
+    /// The pointer is a fingertip (the host knows; egui's events don't say): a left drag from
+    /// empty space in the viewport orbits, as in touch CAD apps, where a mouse would draw a
+    /// selection box. A tap still selects, and a drag on geometry still drags it.
+    pub finger_pointer: bool,
     pub integrated_titlebar: bool,
     /// Build bodies' display meshes on the CPU even where the GPU could (safe mode). Read by
     /// [`SolveApp::set_wgpu`].
@@ -598,6 +602,7 @@ impl SolveApp {
             custom_titlebar: false,
             native_resize_border: false,
             integrated_titlebar: false,
+            finger_pointer: false,
             cpu_meshing: false,
             frame_ms: 0.0,
             frame_rate: frame_rate::FrameRate::default(),
