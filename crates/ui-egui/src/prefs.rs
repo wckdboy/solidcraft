@@ -725,6 +725,15 @@ fn theme_row(app: &mut SolveApp, ui: &mut egui::Ui) {
     let mut action_theme: Option<String> = None;
     let mut chosen: Option<String> = None;
     let mut action: Option<&str> = None;
+    // The rail scrolls, and a theme after the built-in ones (an imported one, or a host's own)
+    // would start out of sight: bring the theme on now into view when the page opens (it was
+    // not drawn the pass before). For a few passes: a window's first one only measures it.
+    let shown = egui::Id::new("sc_theme_rail_shown");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let (since, last) = ui.ctx().data(|d| d.get_temp::<(u64, u64)>(shown)).unwrap_or((pass, pass));
+    let since = if last + 1 < pass { pass } else { since };
+    let opened = pass < since + 3;
+    ui.ctx().data_mut(|d| d.insert_temp(shown, (since, pass)));
     ui_kit::theme_rail(
         ui,
         |ui| {
@@ -754,6 +763,9 @@ fn theme_row(app: &mut SolveApp, ui: &mut egui::Ui) {
                 crate::scenario::publish_target(&format!("prefs:theme:{id}"), response.rect);
                 if app.preferences.theme == *id {
                     crate::scenario::publish_target("prefs:theme", response.rect);
+                    if opened {
+                        response.scroll_to_me(Some(egui::Align::Center));
+                    }
                 }
                 if response.clicked() {
                     chosen = Some(id.clone());
@@ -1571,6 +1583,25 @@ mod tests {
             assert!(facets > previous, "{label} must visibly add detail to the preceding quality: {facets} <= {previous}");
             previous = facets;
         }
+    }
+
+    /// An added theme sorts after every built-in one, past the rail's edge on an iPad-sized
+    /// window: opening the page scrolls it into view.
+    #[test]
+    fn the_theme_on_now_is_in_view_when_the_page_opens() {
+        use super::*;
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.resize", serde_json::json!({"width": 1032, "height": 1376}));
+        let text = crate::theme_files::export("Zz Host Theme", crate::theme_files::Base::Dark, &Tokens::dark()).to_string();
+        let id = import_theme(&mut h.app, &serde_json::Value::String(text)).unwrap();
+        assert_eq!(h.app.preferences.theme, id);
+        open_at(&mut h.app, PAGE_INTERFACE);
+        h.frames(60);
+        let rail = crate::scenario::rect_of("prefs:theme_rail").unwrap();
+        let tile = crate::scenario::rect_of(&format!("prefs:theme_tile:{id}")).unwrap();
+        assert!(rail.left() - 0.5 <= tile.left() && tile.right() <= rail.right() + 0.5, "{tile:?} outside {rail:?}");
+        let light = crate::scenario::rect_of("prefs:theme_tile:light").unwrap();
+        assert!(light.right() < rail.left(), "the rail did scroll: {light:?} {rail:?}");
     }
 
     #[test]
