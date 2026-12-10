@@ -14,6 +14,7 @@ pub const PROTOCOL_VERSION: u64 = 1;
 
 /// JSON-RPC "method not found", our answer to every agent request we don't serve.
 pub const METHOD_NOT_FOUND: i64 = -32601;
+pub const INVALID_PARAMS: i64 = -32602;
 /// The error code ACP agents use for "authentication required".
 pub const AUTH_REQUIRED: i64 = -32000;
 
@@ -166,6 +167,19 @@ pub fn takes_documents(init: &Value) -> bool {
     init.pointer("/agentCapabilities/promptCapabilities/embeddedContext").and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// Whether the agent takes MCP servers over the ACP connection itself (MCP-over-ACP, ACP RFD
+/// `mcp-over-acp`: `agentCapabilities.mcpCapabilities.acp`). A remote agent gets SolidCraft's
+/// design tools this way: nothing listens on the network.
+pub fn takes_acp_mcp(init: &Value) -> bool {
+    init.pointer("/agentCapabilities/mcpCapabilities/acp").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// SolidCraft's tools offered over the ACP connection (`session/new`'s `mcpServers` entry of type
+/// `acp`); the agent reaches them with `mcp/message` requests naming `server_id`.
+pub fn acp_mcp_server(server_id: &str) -> Value {
+    json!({"type": "acp", "name": BRIDGE_NAME, "serverId": server_id})
+}
+
 /// Whether the agent takes pictures in a message (`agentCapabilities.promptCapabilities.image`).
 pub fn takes_images(init: &Value) -> bool {
     init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false)
@@ -300,6 +314,9 @@ pub enum Incoming {
     ModelChanged(String),
     /// A request we don't serve (file system, terminal, …): answer "method not found".
     Unsupported { rpc: Value, method: String },
+    /// An MCP message for a server offered over the ACP connection (`mcp/message`): a request
+    /// (`rpc`: the outer id to answer) or, without `rpc`, a notification.
+    Mcp { rpc: Option<Value>, params: Value },
     /// Anything else (mode and command lists, usage): nothing to show.
     Ignored,
 }
@@ -374,6 +391,7 @@ pub fn parse(line: &str) -> Option<Incoming> {
                 .unwrap_or_default();
             Some(Incoming::Permission { rpc: id.clone(), title, options })
         }
+        (Some("mcp/message"), id) => Some(Incoming::Mcp { rpc: id.cloned(), params }),
         (Some(m), Some(id)) => Some(Incoming::Unsupported { rpc: id.clone(), method: m.to_string() }),
         (Some("session/update"), None) => Some(update(params.get("update")?)),
         (Some("_auth/status_update"), None) => {

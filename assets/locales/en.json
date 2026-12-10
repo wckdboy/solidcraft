@@ -1616,7 +1616,7 @@
   "ui.ai_preset": "Preset",
   "ui.ai_remote_closed": "The remote agent closed the connection",
   "ui.ai_remote_not_ws": "{place} answered HTTP {status} instead of opening a WebSocket. Check the URL.",
-  "ui.ai_remote_note": "An agent that speaks the Agent Client Protocol over a WebSocket, on another computer or a server. Prefer wss://: ws:// is unencrypted. The token goes into the system keychain and is only sent over wss:// or to this computer. A remote agent can't use SolidCraft's design tools yet.",
+  "ui.ai_remote_note": "An agent that speaks the Agent Client Protocol over a WebSocket, on another computer or a server. Prefer wss://: ws:// is unencrypted. The token goes into the system keychain and is only sent over wss:// or to this computer. It gets SolidCraft's design tools if it takes MCP over ACP (mcpCapabilities.acp); otherwise it answers with text.",
   "ui.ai_remote_refused": "{place} refused the connection (HTTP {status}): check the token.",
   "ui.ai_remote_too_big": "The remote agent sent a message over 8 MB; the connection was closed.",
   "ui.ai_remote_url": "WebSocket URL",

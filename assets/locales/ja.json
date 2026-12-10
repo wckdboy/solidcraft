@@ -1616,7 +1616,7 @@
   "ui.ai_preset": "プリセット",
   "ui.ai_remote_closed": "リモートエージェントが接続を閉じました",
   "ui.ai_remote_not_ws": "{place} は WebSocket を開かずに HTTP {status} を返しました。URL を確認してください。",
-  "ui.ai_remote_note": "別のコンピューターやサーバー上で、WebSocket 経由で Agent Client Protocol を話すエージェント。wss:// を推奨します（ws:// は暗号化されません）。トークンはシステムのキーチェーンに保存され、wss:// 経由またはこのコンピューター宛てにのみ送信されます。リモートエージェントはまだ SolidCraft の設計ツールを使えません。",
+  "ui.ai_remote_note": "別のコンピューターやサーバー上で、WebSocket 経由で Agent Client Protocol を話すエージェント。wss:// を推奨します（ws:// は暗号化されません）。トークンはシステムのキーチェーンに保存され、wss:// 経由またはこのコンピューター宛てにのみ送信されます。MCP over ACP（mcpCapabilities.acp）に対応していれば SolidCraft の設計ツールを使えます。対応していない場合はテキストで答えます。",
   "ui.ai_remote_refused": "{place} が接続を拒否しました（HTTP {status}）。トークンを確認してください。",
   "ui.ai_remote_too_big": "リモートエージェントが 8 MB を超えるメッセージを送ったため、接続を閉じました。",
   "ui.ai_remote_url": "WebSocket URL",

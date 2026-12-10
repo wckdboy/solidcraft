@@ -1872,3 +1872,79 @@ fn in_app_tools_reach_the_design_through_the_gate() {
     assert_eq!(app.session.model.state().bodies.len(), 1, "the box is in the design the window shows");
     mcp.shutdown(false);
 }
+
+/// MCP-over-ACP (ACP RFD `mcp-over-acp`): a remote agent that says it takes MCP servers over the
+/// connection gets SolidCraft's tools there, with the usual note. Its `mcp/message` tool call
+/// passes the chat's gate and makes a box in the open design; the MCP result comes back as the
+/// request's result, and a message for a server SolidCraft didn't offer is refused.
+#[test]
+fn a_remote_agent_uses_the_design_tools_over_the_acp_connection() {
+    use tungstenite::Message;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, received) = channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        let (mut got, mut server, mut prompt) = (Vec::new(), String::new(), Value::Null);
+        let text = |v: Value| Message::text(v.to_string());
+        while let Ok(m) = ws.read() {
+            let Message::Text(t) = m else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+            let id = v["id"].clone();
+            match (v["method"].as_str(), id.as_u64()) {
+                (Some("initialize"), _) => ws
+                    .send(text(json!({"jsonrpc": "2.0", "id": id, "result": {"agentInfo": {"name": "acp-mcp"}, "agentCapabilities": {"mcpCapabilities": {"acp": true}}}})))
+                    .unwrap(),
+                (Some("session/new"), _) => {
+                    server = v["params"]["mcpServers"][0]["serverId"].as_str().unwrap_or("").to_string();
+                    ws.send(text(json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": "s1"}}))).unwrap();
+                }
+                (Some("session/prompt"), _) => {
+                    prompt = id.clone();
+                    let call = json!({"name": "execute", "arguments": {"command": "solid.box", "params": {"length": 10, "width": 20, "height": 30}}});
+                    let params = json!({"serverId": server, "requestId": "r1", "method": "tools/call", "params": call, "sessionId": "s1"});
+                    ws.send(text(json!({"jsonrpc": "2.0", "id": 900, "method": "mcp/message", "params": params}))).unwrap();
+                }
+                (None, Some(900)) => {
+                    let params = json!({"serverId": "someone-else", "requestId": "r2", "method": "tools/list", "params": null});
+                    ws.send(text(json!({"jsonrpc": "2.0", "id": 901, "method": "mcp/message", "params": params}))).unwrap();
+                }
+                (None, Some(901)) => ws.send(text(json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}))).unwrap(),
+                _ => {}
+            }
+            got.push(v);
+        }
+        let _ = tx.send(got);
+    });
+    let endpoint = agents::parse_ws_url(&format!("ws://127.0.0.1:{port}/acp")).unwrap();
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+    let (tools, rx) = channel();
+    app.agent_chat.tools_rx = Some(rx);
+    let start = backend::StartContext { cwd: std::env::temp_dir(), bridge: None, tools: Some(tools), wake: Box::new(|| {}) };
+    app.agent_chat.backend = Some(Box::new(acp_client::AcpBackend::start_remote(&endpoint, None, start).unwrap()));
+    app.agent_chat.state = Some(State::Starting);
+    let until = |app: &mut SolveApp, what: &str, done: &dyn Fn(&SolveApp) -> bool| {
+        let t = std::time::Instant::now();
+        while !done(app) {
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "timed out waiting for {what}");
+            frame(app);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    until(&mut app, "the remote agent to be ready", &|a| a.agent_chat.state() == State::Ready);
+    send(&mut app, &crate::fonts::test_context(), "a box".into());
+    until(&mut app, "the turn to end", &|a| a.agent_chat.state() == State::Ready && a.agent_chat.turn.is_none());
+    assert_eq!(app.session.model.state().bodies.len(), 1, "the agent's box is in the design");
+    disconnect(&mut app);
+    let got = received.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    let new = got.iter().find(|v| v["method"] == "session/new").unwrap();
+    let offered = &new["params"]["mcpServers"][0];
+    assert_eq!((offered["type"].as_str(), offered["name"].as_str()), (Some("acp"), Some(acp::BRIDGE_NAME)));
+    assert_eq!(new["params"]["_meta"]["systemPrompt"]["append"], json!(acp::SYSTEM_NOTE), "the tools note, not the remote one");
+    let answer = |id: u64| got.iter().find(|v| v["id"] == json!(id) && v.get("method").is_none()).unwrap();
+    let made = answer(900);
+    let outcome = &made["result"]["result"];
+    assert!(outcome["content"].is_array() && outcome["isError"] != json!(true), "{made}");
+    assert_eq!(answer(901)["error"]["code"], json!(in_app::UNKNOWN_SERVER));
+}
