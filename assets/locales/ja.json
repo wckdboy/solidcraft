@@ -1280,6 +1280,8 @@
   "prefs.timeline_quarter_hour": "−15",
   "prefs.toggle_item": "項目を追加、または選択から外す",
   "prefs.toolbar": "ツールバー",
+  "prefs.touch_layout": "タッチ用レイアウト",
+  "prefs.touch_layout_note": "指やペンで操作しやすいよう、コントロールと間隔を大きくします。",
   "prefs.translucent": "半透明",
   "prefs.under_browser": "ブラウザー下",
   "prefs.under_cursor": "カーソル下",
