@@ -743,7 +743,7 @@ fn theme_row(app: &mut SolveApp, ui: &mut egui::Ui) {
                     "dark" => Tokens::dark(),
                     _ => crate::theme_files::find(id, &app.preferences.custom_themes).map(crate::theme_files::resolve).unwrap_or_else(Tokens::dark),
                 };
-                let custom = app.preferences.custom_themes.iter().any(|t| t.id == *id);
+                let custom = imported_theme(app, id);
                 let note = app.tr(if id == "system" {
                     "prefs.follows_os"
                 } else if custom {
@@ -1359,6 +1359,12 @@ fn theme_choices(app: &SolveApp) -> Vec<(String, String)> {
     modes.chain(builtin).chain(custom).collect()
 }
 
+/// A theme the user imported (labelled so, and removable). A theme the host ships
+/// (`Brand::host_themes`) counts as built in: it was never imported, and the host adds it back.
+fn imported_theme(app: &SolveApp, id: &str) -> bool {
+    app.preferences.custom_themes.iter().any(|t| t.id == id) && !app.brand().host_themes.iter().any(|h| h == id)
+}
+
 /// Turn a theme on (a mode or a theme file's id); dark follows it.
 fn select_theme(app: &mut SolveApp, id: &str) {
     app.preferences.theme = id.to_string();
@@ -1605,6 +1611,21 @@ mod tests {
         assert!(rail.left() - 0.5 <= tile.left() && tile.right() <= rail.right() + 0.5, "{tile:?} outside {rail:?}");
         let light = crate::scenario::rect_of("prefs:theme_tile:light").unwrap();
         assert!(light.right() < rail.left(), "the rail did scroll: {light:?} {rail:?}");
+    }
+
+    /// A host's own theme file is built in, not imported (and offers no Remove).
+    #[test]
+    fn a_host_theme_is_built_in_and_an_imported_one_is_not() {
+        use super::*;
+        let mut app = SolveApp::new(Default::default(), Default::default());
+        let file = |name: &str| crate::theme_files::export(name, crate::theme_files::Base::Dark, &Tokens::dark()).to_string();
+        let host = import_theme(&mut app, &serde_json::Value::String(file("Host"))).unwrap();
+        let mine = import_theme(&mut app, &serde_json::Value::String(file("Mine"))).unwrap();
+        assert!(imported_theme(&app, &host) && imported_theme(&app, &mine));
+        app.set_brand(crate::brand::Brand { host_themes: vec![host.clone()], ..Default::default() });
+        assert!(!imported_theme(&app, &host));
+        assert!(imported_theme(&app, &mine));
+        assert!(!imported_theme(&app, "graphite"), "SolidCraft's own stay built in");
     }
 
     #[test]

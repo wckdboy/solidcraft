@@ -22,6 +22,7 @@ let brand = Brand {
     // A host that updates itself (an App Store build) turns SolidCraft's updater off.
     features: Features { update_check: false, one_click_updates: false, report_bug: true },
     version: Some("1.2.0".into()), // the application bar's version; None: SolidCraft's
+    host_themes: vec!["trigon".into()], // theme files the host adds itself: shown as built in
 };
 let app = SolveApp::new(session, services).with_brand(brand);
 ```
