@@ -1018,8 +1018,10 @@ fn picker(app: &mut SolveApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui_kit::text(ui, tr("ui.agent_chat_pick"), ui_kit::Text::Inline);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Refresh looks for agent programs installed here: none can run where programs
+            // can't start.
             let refreshing = app.agent_chat.detecting.is_some();
-            if ui_kit::button(ui, tr("ui.agent_chat_refresh"), ui_kit::Button::Enabled(!refreshing)).clicked() {
+            if agents::CAN_START_PROGRAMS && ui_kit::button(ui, tr("ui.agent_chat_refresh"), ui_kit::Button::Enabled(!refreshing)).clicked() {
                 refresh(app, ui.ctx());
             }
             if ui_kit::button(ui, tr("ui.ai_add_agent"), ui_kit::Button::Small).clicked() {
@@ -1027,7 +1029,8 @@ fn picker(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         });
     });
-    if !agents::CAN_START_PROGRAMS {
+    // With no agent at all, the empty assistant below says this already.
+    if !agents::CAN_START_PROGRAMS && !all.is_empty() {
         ui_kit::text(ui, tr("ui.agent_chat_no_programs"), ui_kit::Text::Note("no_programs"));
     }
     if app.agent_chat.detecting.is_some() {
