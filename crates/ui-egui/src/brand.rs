@@ -35,6 +35,9 @@ pub struct Brand {
     pub features: Features,
     /// The version the application bar shows; `None`: SolidCraft's own.
     pub version: Option<String>,
+    /// Ids of theme files the host ships and adds to `custom_themes` itself: Preferences calls
+    /// them built in and offers no Remove for them.
+    pub host_themes: Vec<String>,
 }
 
 impl Default for Brand {
@@ -47,6 +50,7 @@ impl Default for Brand {
             urls: Urls::default(),
             features: Features::default(),
             version: None,
+            host_themes: Vec::new(),
         }
     }
 }
