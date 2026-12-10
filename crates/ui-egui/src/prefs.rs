@@ -497,6 +497,9 @@ preference_settings! {
     ribbon_labels: bool = true, PAGE_INTERFACE;
     /// Interface scale (1 = 100 %).
     ui_scale: f32 = 1.0, PAGE_INTERFACE, accept(0.5..=2.5);
+    /// Touch layout: controls, spacing and text sized for fingers and a pencil (`theme::touch`).
+    /// Hosts on touch devices turn it on by default.
+    touch_layout: bool = false, PAGE_INTERFACE;
     /// Interface font: an installed font family (or a font file), or empty for the built-in one
     /// (#1290). Menus, dialogs and labels use it; glyphs it lacks fall back as before.
     ui_font: String = String::new(), PAGE_INTERFACE;
@@ -910,6 +913,9 @@ pub fn apply(app: &mut SolveApp, ctx: &egui::Context) {
     }
     let custom = file.map(|f| crate::theme::Custom { dark: f.base.is_dark(), tokens: crate::theme_files::resolve(f) });
     if crate::theme::set_custom(custom) {
+        app.styled = false;
+    }
+    if crate::theme::set_touch(app.preferences.touch_layout) {
         app.styled = false;
     }
     // egui's end-of-frame shortcuts only change its context; the saved preference would

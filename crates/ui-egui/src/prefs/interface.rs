@@ -99,6 +99,9 @@ pub(super) fn interface(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
             },
             ui_kit::scale_specimen,
         );
+        let touch_label = app.tr("prefs.touch_layout").to_string();
+        ui_kit::checkbox(ui, &touch_label, &mut app.preferences.touch_layout);
+        ui_kit::text(ui, app.tr("prefs.touch_layout_note"), ui_kit::Text::Hint("touch"));
         ui_kit::divider(ui, "scale_font");
         if !cfg!(target_arch = "wasm32") {
             ui_kit::settings_font_row(ui, crate::i18n::tr("prefs.font"), |ui, part| {

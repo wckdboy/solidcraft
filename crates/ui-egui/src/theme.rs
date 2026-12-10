@@ -14,6 +14,9 @@ thread_local! {
     /// Theme state belongs to the UI thread drawing the frame. Concurrent app/test renderers
     /// must not change one another's palette while a frame or icon texture is being built.
     static DARK: Cell<bool> = const { Cell::new(true) };
+    /// Touch layout (`Prefs::touch_layout`): controls sized for a fingertip. Per thread like the
+    /// palette; each app sets it from its preferences every frame.
+    static TOUCH: Cell<bool> = const { Cell::new(false) };
     /// The colour vision mode, per thread. Each app
     /// sets it from its own preferences at the start of every frame (`SolveApp::logic`), on the
     /// thread that draws it. Tests run many apps side by side on their own threads in one process:
@@ -127,6 +130,20 @@ impl TabAccent {
 pub fn is_dark() -> bool {
     DARK.get()
 }
+
+/// Use the touch layout or not. Returns whether that changed anything (the style follows on the
+/// next [`apply`]).
+pub fn set_touch(on: bool) -> bool {
+    TOUCH.replace(on) != on
+}
+
+pub fn is_touch() -> bool {
+    TOUCH.get()
+}
+
+/// The smallest control a fingertip hits reliably, in points (Apple's Human Interface
+/// Guidelines ask for 44; 40 keeps dense CAD forms usable, with spacing making up the rest).
+pub const TOUCH_TARGET: f32 = 40.0;
 
 /// The common conversion boundary for compiled icon palette data.
 pub(crate) const fn icon_color(rgb: [u8; 3]) -> Color32 {
@@ -538,7 +555,36 @@ impl Tokens {
 
     /// The tokens of the current theme and colour vision mode.
     pub fn get() -> Tokens {
-        Tokens::themed(is_dark(), vision())
+        let t = Tokens::themed(is_dark(), vision());
+        if is_touch() { t.touch() } else { t }
+    }
+
+    /// These tokens sized for touch: controls at least [`TOUCH_TARGET`] tall, roomier spacing and
+    /// slightly larger reading text. Colours are untouched; the viewport keeps its own scale.
+    pub fn touch(self) -> Tokens {
+        let mut t = self;
+        let at_least = |v: f32, min: f32| if v.is_finite() { v.max(min) } else { min };
+        t.control_height = at_least(t.control_height, TOUCH_TARGET);
+        t.form_button_height = at_least(t.form_button_height, TOUCH_TARGET);
+        t.form_checkbox_height = at_least(t.form_checkbox_height, TOUCH_TARGET);
+        t.form_header_height = at_least(t.form_header_height * 1.2, TOUCH_TARGET + 8.0);
+        t.form_footer_height = at_least(t.form_footer_height * 1.2, TOUCH_TARGET + 12.0);
+        t.form_close_size = at_least(t.form_close_size, 32.0);
+        t.form_icon_size *= 1.2;
+        t.form_gap_y *= 1.4;
+        t.sketch_mode_size = at_least(t.sketch_mode_size, TOUCH_TARGET + 4.0);
+        t.sketch_footer_icon_size *= 1.25;
+        t.file_action_height = at_least(t.file_action_height, TOUCH_TARGET + 4.0);
+        t.file_back_height = at_least(t.file_back_height, TOUCH_TARGET);
+        t.file_nav_height = at_least(t.file_nav_height, TOUCH_TARGET + 4.0);
+        t.file_recent_height = at_least(t.file_recent_height, TOUCH_TARGET + 8.0);
+        for s in [&mut t.space_2, &mut t.space_3, &mut t.space_4, &mut t.space_6, &mut t.space_8, &mut t.space_10, &mut t.space_12] {
+            *s *= 1.35;
+        }
+        for f in [&mut t.font_small, &mut t.font_caption, &mut t.font_body, &mut t.font_label, &mut t.font_button, &mut t.font_panel] {
+            *f += 1.5;
+        }
+        t
     }
 
     /// The tokens of a theme and colour vision mode: a theme file's palette when one is on for
@@ -614,9 +660,22 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.set_visuals(visuals(dark));
     let t = Tokens::get();
+    let touch = is_touch();
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(t.space_6, t.space_4);
         s.spacing.button_padding = egui::vec2(t.space_6, t.space_3);
+        if touch {
+            // egui's own widgets (checkboxes, sliders, combo boxes, scroll bars) at fingertip size.
+            s.spacing.interact_size.y = s.spacing.interact_size.y.max(TOUCH_TARGET);
+            s.spacing.icon_width = s.spacing.icon_width.max(22.0);
+            s.spacing.icon_width_inner = s.spacing.icon_width_inner.max(12.0);
+            s.spacing.icon_spacing = s.spacing.icon_spacing.max(8.0);
+            s.spacing.slider_rail_height = s.spacing.slider_rail_height.max(8.0);
+            s.spacing.scroll.bar_width = s.spacing.scroll.bar_width.max(10.0);
+            s.spacing.scroll.floating_allocated_width = s.spacing.scroll.floating_allocated_width.max(10.0);
+            s.interaction.resize_grab_radius_side = s.interaction.resize_grab_radius_side.max(12.0);
+            s.interaction.resize_grab_radius_corner = s.interaction.resize_grab_radius_corner.max(16.0);
+        }
     });
 }
 
