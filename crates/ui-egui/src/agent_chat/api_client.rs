@@ -60,20 +60,22 @@ impl ApiBackend {
         if cfg.key.is_some() && !super::agents::key_safe_for(&cfg.base_url) {
             return Err(crate::i18n::tr("ui.ai_key_needs_https").to_string());
         }
-        // The same MCP server an ACP agent would get.
-        let mcp = match &ctx.bridge {
-            Some(b) => {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::from(ctx.wake);
+        // The same MCP server an ACP agent would get: `solidcraft-cli mcp --connect`, or the
+        // same server in this app where no program can be started (in_app.rs).
+        let mcp = match (&ctx.bridge, &ctx.tools) {
+            (Some(b), _) => {
                 let argv = vec![b.cli.to_string_lossy().into_owned(), "mcp".into(), "--connect".into(), format!("127.0.0.1:{}", b.port)];
                 Some(AgentProcess::spawn(&argv, &ctx.cwd, &["SOLIDCRAFT_CONTROL_TOKEN"], || {})?)
             }
-            None => None,
+            (None, Some(tools)) => Some(super::in_app::start(tools.clone(), wake.clone())),
+            (None, _) => None,
         };
         let handle = mcp.as_ref().map(AgentProcess::handle);
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
         let (ev_tx, events) = channel::<Event>();
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::from(ctx.wake);
         std::thread::spawn(move || {
             let mut w = Worker {
                 cfg,

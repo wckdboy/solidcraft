@@ -207,6 +207,16 @@ impl AgentProcess {
         Ok(AgentProcess { child: ProcessHandle(std::sync::Arc::new(std::sync::Mutex::new(Some(child)))), to_agent: Some(to_agent), from_agent })
     }
 
+    /// Something that talks like an agent program but runs on a thread of this one: `serve` reads
+    /// the lines sent to it and answers on the sender, until the lines end ([`Self::shutdown`]).
+    /// There is no process to stop.
+    pub fn in_thread(serve: impl FnOnce(Receiver<String>, Sender<FromAgent>) + Send + 'static) -> AgentProcess {
+        let (to_agent, lines) = channel::<String>();
+        let (tx, from_agent) = channel::<FromAgent>();
+        std::thread::spawn(move || serve(lines, tx));
+        AgentProcess { child: ProcessHandle(std::sync::Arc::new(std::sync::Mutex::new(None))), to_agent: Some(to_agent), from_agent }
+    }
+
     pub fn send(&self, msg: &serde_json::Value) {
         if let Some(t) = &self.to_agent {
             let _ = t.send(msg.to_string());

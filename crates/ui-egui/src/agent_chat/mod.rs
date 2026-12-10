@@ -31,6 +31,8 @@ pub mod backend;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod discover;
 pub mod gate;
+#[cfg(not(target_arch = "wasm32"))]
+mod in_app;
 mod markdown;
 mod markdown_view;
 mod panel;
@@ -774,10 +776,19 @@ pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
             chat.tools_tx = Some(tx);
         }
     }
+    // Where no program can start, API agents get the tools in this app (in_app.rs): the
+    // endpoint is a channel only, with no port for anything else to reach.
+    if chat.tools_tx.is_none() && !agents::CAN_START_PROGRAMS {
+        let (tx, rx) = std::sync::mpsc::channel();
+        chat.tools_rx = Some(rx);
+        chat.tools_tx = Some(tx);
+    }
     let cli = find_cli();
-    if chat.tools_port.is_none() {
+    // An API agent runs the tools in this app when there is no `solidcraft-cli` to bridge them.
+    let in_app = entry.kind == agents::Kind::Api && chat.tools_tx.is_some();
+    if chat.tools_tx.is_none() {
         chat.notice(tr("ui.agent_chat_no_control"), true);
-    } else if cli.is_none() {
+    } else if cli.is_none() && !in_app && entry.kind != agents::Kind::Remote {
         chat.notice(tr("ui.agent_chat_no_cli"), true);
     }
     let bridge = cli.zip(chat.tools_port).map(|(cli, port)| acp::McpBridge { cli, port });
