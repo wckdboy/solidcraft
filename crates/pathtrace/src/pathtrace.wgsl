@@ -36,6 +36,9 @@ struct Tone {
 @group(0) @binding(1) var<storage, read> scene: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> env: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> accum: array<vec4<f32>>;
+// The denoiser's guides, summed like `accum`: per pixel, the first surface's albedo (xyz) and
+// whether one was hit (w), then its shading normal (xyz).
+@group(0) @binding(7) var<storage, read_write> guide: array<vec4<f32>>;
 
 @group(0) @binding(4) var<uniform> T: Tone;
 @group(0) @binding(5) var<storage, read> src: array<vec4<f32>>;
@@ -519,6 +522,8 @@ fn trace_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var throughput = vec3<f32>(1.0);
     var coverage = 0.0;
     var prev_pdf = 0.0;
+    var first_albedo = vec4<f32>(0.0);
+    var first_normal = vec3<f32>(0.0);
     var bounce = 0u;
     var passes = 0u;
     // At most max bounces + 1 surface vertices plus 16 coverage pass-throughs.
@@ -569,6 +574,10 @@ fn trace_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let wo_w = -d;
         if (dot(ns, wo_w) <= 1e-4) {
             ns = ng;
+        }
+        if (bounce == 0u) {
+            first_albedo = vec4<f32>(m.base, 1.0);
+            first_normal = ns;
         }
         let frame = onb(ns);
         let wo = to_local(frame, wo_w);
@@ -626,10 +635,15 @@ fn trace_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
     let value = vec4<f32>(radiance, coverage);
+    let g = vec4<f32>(first_normal, 0.0);
     if (P.frame.x == 0u) {
         accum[pixel] = value;
+        guide[2u * pixel] = first_albedo;
+        guide[2u * pixel + 1u] = g;
     } else {
         accum[pixel] = accum[pixel] + value;
+        guide[2u * pixel] = guide[2u * pixel] + first_albedo;
+        guide[2u * pixel + 1u] = guide[2u * pixel + 1u] + g;
     }
 }
 

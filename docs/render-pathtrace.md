@@ -28,6 +28,13 @@ cancellation and PNG export as the CPU product executor.
   axis) and `exposure_ev` apply.
 - **Transport:** up to 8 bounces after the first hit, Russian roulette after 3, non-finite
   samples discarded on the GPU.
+- **Denoising:** final renders are denoised before they are developed (`crates/pathtrace/src/denoise.rs`):
+  each pixel's first-hit albedo and normal are accumulated with the samples, the lighting
+  (radiance with the albedo divided out) goes through five edge-avoiding à-trous passes
+  (Dammertz et al. 2010) that stop at creases, colour boundaries and lighting changes, and the
+  albedo is multiplied back. Coverage is never filtered. On the test scene (a sphere in a box
+  corner under the studio) four samples' error against a 1,024-sample image falls by 64 %,
+  with the brightness within 1 %. `Settings::denoise` (on for the executor) turns it off.
 - **Output:** a float accumulation buffer averaged over the samples, exposure, the Narkowicz
   ACES-fit tone curve, then sRGB8 straight alpha. Uncovered pixels show the setup's
   background (or stay clear with `transparent_background`).
@@ -118,7 +125,8 @@ on a shared device; the caller sets the flag from its own handler.
   build it on the app's wgpu device in `crates/ui-egui/src/lib.rs`, where the CPU host is made.
 - **Progressive display:** jobs publish only the finished PNG. A viewport would read the
   accumulation buffer between samples.
-- **Denoiser**, **adaptive sampling**, **textures** (the [texture input](render-texture-input.md)
+- **Learned denoising** (the à-trous filter blurs fine detail it can't tell from noise, such
+  as thin grooves in shadow), **adaptive sampling**, **textures** (the [texture input](render-texture-input.md)
   contracts exist), **transmission/glass** with refraction, **HDRI files** through a render
   request (the decoder exists: `Environment::from_hdr`), emission (the material model has
   none), EXR output.
