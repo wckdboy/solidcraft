@@ -3860,9 +3860,9 @@ pub(crate) fn refresh_layout(app: &mut SolveApp, scale: f32) {
             }
         }
         app.viewport.layout = Some(if app.ui.layout == crate::shell::LayoutMode::Docked {
-            crate::viewport_layout::Layout::new(rect, &docks, scale, app.preferences.navigator_style)
+            crate::viewport_layout::Layout::sized(rect, rect, &docks, scale, app.preferences.navigator_style, crate::viewport_layout::nav_pitch(app))
         } else {
-            crate::viewport_layout::Layout::with_content(rect, content, &docks, scale, app.preferences.navigator_style)
+            crate::viewport_layout::Layout::sized(rect, content, &docks, scale, app.preferences.navigator_style, crate::viewport_layout::nav_pitch(app))
         });
     }
 }
@@ -4075,10 +4075,11 @@ fn nav_bar(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     ];
     let menu_id = ui.id().with("nav_view_menu");
     let mut menu_open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or(false);
-    let w = items.len() as f32 * 30.0 + 10.0;
+    let pitch = crate::viewport_layout::nav_pitch(app);
+    let w = items.len() as f32 * pitch + 10.0;
     let bar = app.viewport.layout.as_ref().map(|l| l.navigation).unwrap_or_else(|| {
         let available = crate::shell::bottom_overlay_rect(app, rect);
-        Rect::from_center_size(pos2(available.center().x, available.bottom() - 22.0), vec2(w, 30.0))
+        Rect::from_center_size(pos2(available.center().x, available.bottom() - 7.0 - pitch * 0.5), vec2(w, pitch))
     });
     crate::scenario::publish_rect("nav:outer", bar);
     let active = ui.rect_contains_pointer(bar)
@@ -4092,11 +4093,11 @@ fn nav_bar(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     painter.set_opacity(if active || app.preferences.navigator_style == crate::prefs::NavigatorStyle::Axes { 1.0 } else { 0.45 });
     let surface = Container::new(ui.ctx(), Surface::Navigation).frame(ui.ctx(), t.overlay, crate::frame::Side::Left);
     painter.add(surface.paint(bar.shrink(surface.stroke.width)));
-    let columns = ((bar.width() - 10.0) / 30.0).round().clamp(1.0, 10.0) as usize;
+    let columns = ((bar.width() - 10.0) / pitch).round().clamp(1.0, 10.0) as usize;
     for (i, (icon, tip)) in items.iter().enumerate() {
         let br = Rect::from_min_size(
-            pos2(bar.left() + 5.0 + (i % columns) as f32 * 30.0, bar.top() + 2.0 + (i / columns) as f32 * 30.0),
-            vec2(26.0, 26.0),
+            pos2(bar.left() + 5.0 + (i % columns) as f32 * pitch, bar.top() + 2.0 + (i / columns) as f32 * pitch),
+            vec2(pitch - 4.0, pitch - 4.0),
         );
         let resp = ui.interact(br, ui.id().with(("nav", *icon)), Sense::click());
         let active = match *icon {
@@ -4111,7 +4112,7 @@ fn nav_bar(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         if active || resp.hovered() {
             painter.rect_filled(br, t.radius_sm, if active { t.accent_soft } else { t.hover });
         }
-        icons::paint_icon(&painter, br.shrink(4.0), icon, f32::from(t.icon.a()) / 255.0);
+        icons::paint_icon(&painter, br.shrink(br.width() * 0.15), icon, f32::from(t.icon.a()) / 255.0);
         if resp.on_hover_text(*tip).clicked() {
             let toggle = |m: NavMode, cur: Option<NavMode>| if cur == Some(m) { None } else { Some(m) };
             match *icon {
@@ -5633,6 +5634,31 @@ mod tests {
                     assert_eq!(app.cam, released, "{case}: the view stays where it was let go");
                 }
             }
+        }
+    }
+
+    /// With the touch layout the navigation bar's buttons are finger-sized (44 points apart, as
+    /// iPadOS asks of touch targets); a tap in the middle of one presses it. A mouse layout keeps
+    /// the compact bar.
+    #[test]
+    fn the_touch_layout_gives_the_navigation_bar_finger_sized_buttons() {
+        for touch in [true, false] {
+            let ctx = crate::fonts::test_context();
+            let mut app = hover_app(false);
+            app.preferences.touch_layout = touch;
+            hover_frame(&mut app, &ctx, vec![]);
+            hover_frame(&mut app, &ctx, vec![]);
+            let bar = app.viewport.layout.as_ref().map(|l| l.navigation).unwrap();
+            let pitch = if touch { 44.0 } else { 30.0 };
+            assert_eq!(bar.height(), pitch, "touch {touch}: one row of {pitch}-point buttons");
+            assert_eq!(bar.width(), 10.0 * pitch + 10.0);
+            // The third button is Pan.
+            let at = pos2(bar.left() + 5.0 + 2.5 * pitch - 2.0, bar.center().y);
+            let none = egui::Modifiers::default();
+            let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: none };
+            hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at), press(true)]);
+            hover_frame(&mut app, &ctx, vec![press(false)]);
+            assert_eq!(app.viewport.nav, Some(NavMode::Pan), "touch {touch}: the tap pressed Pan");
         }
     }
 

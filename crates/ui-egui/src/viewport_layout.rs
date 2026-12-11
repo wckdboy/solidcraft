@@ -42,12 +42,27 @@ pub(crate) fn free_rect(view: Rect, obstacles: &[Rect]) -> Rect {
     best
 }
 
+/// The navigation bar's button spacing for a mouse, in points.
+pub const NAV_PITCH: f32 = 30.0;
+/// For fingers: iPadOS asks for touch targets 44 points across.
+pub const TOUCH_NAV_PITCH: f32 = 44.0;
+
+/// The navigation bar's button spacing for this layout.
+pub fn nav_pitch(app: &crate::SolveApp) -> f32 {
+    if app.preferences.touch_layout { TOUCH_NAV_PITCH } else { NAV_PITCH }
+}
+
 impl Layout {
+    /// A mouse layout over the whole viewport (tests).
+    #[cfg(test)]
     pub fn new(viewport: Rect, docks: &[Rect], scale: f32, style: crate::prefs::NavigatorStyle) -> Self {
-        Self::with_content(viewport, viewport, docks, scale, style)
+        Self::sized(viewport, viewport, docks, scale, style, NAV_PITCH)
     }
 
-    pub fn with_content(viewport: Rect, content: Rect, docks: &[Rect], scale: f32, style: crate::prefs::NavigatorStyle) -> Self {
+    /// The layout of `viewport` with the model drawn in `content`, around `docks`, the navigation
+    /// bar's buttons `nav_pitch` points apart ([`nav_pitch`]: larger for fingers).
+    pub fn sized(viewport: Rect, content: Rect, docks: &[Rect], scale: f32, style: crate::prefs::NavigatorStyle, nav_pitch: f32) -> Self {
+        let pitch = if nav_pitch.is_finite() && nav_pitch > 0.0 { nav_pitch } else { NAV_PITCH };
         let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         let mut obstacles: Vec<_> = docks.iter().take(14).copied().filter(|r| r.is_finite()).map(|r| r.expand(4.0)).collect();
         // Navigation is anchored to the viewport, never to transient dialog space.
@@ -59,10 +74,10 @@ impl Layout {
             Rect::NOTHING
         };
         let nav_space = content;
-        let columns = ((nav_space.width() - 10.0) / 30.0).floor().clamp(1.0, 10.0);
-        let nav_height = (10.0 / columns).ceil() * 30.0;
-        let navigation = if nav_space.width() >= columns * 30.0 + 10.0 && nav_space.height() >= nav_height + 7.0 {
-            Rect::from_center_size(pos2(nav_space.center().x, nav_space.bottom() - nav_height * 0.5 - 7.0), vec2(columns * 30.0 + 10.0, nav_height))
+        let columns = ((nav_space.width() - 10.0) / pitch).floor().clamp(1.0, 10.0);
+        let nav_height = (10.0 / columns).ceil() * pitch;
+        let navigation = if nav_space.width() >= columns * pitch + 10.0 && nav_space.height() >= nav_height + 7.0 {
+            Rect::from_center_size(pos2(nav_space.center().x, nav_space.bottom() - nav_height * 0.5 - 7.0), vec2(columns * pitch + 10.0, nav_height))
         } else {
             Rect::NOTHING
         };
