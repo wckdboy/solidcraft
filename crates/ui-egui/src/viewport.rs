@@ -121,6 +121,8 @@ pub struct ViewportState {
     pub orbit_from: Option<crate::navigation::OrbitFrom>,
     /// Continuous orbit: the view turns about the vertical until the next click or key.
     pub spin: bool,
+    /// A finger's orbit flicked off the glass, still turning and slowing down.
+    pub coast: Option<crate::navigation::Coast>,
     /// The 3D mouse's motion this frame, for the page showing the camera to apply with what its
     /// camera may do (`navigation::device`).
     pub device_motion: Option<crate::space_mouse::DeviceMotion>,
@@ -5571,6 +5573,64 @@ mod tests {
                     "tool" => assert_eq!(app.session.undo.len(), undo, "{preset}: the orbit drag adds no geometry"),
                     "orbit" => assert!(app.session.selection.is_empty(), "{preset}: the end of the orbit selects nothing"),
                     _ => {}
+                }
+            }
+        }
+    }
+
+    /// A finger that lets go of an orbit while moving flicks it: the model keeps turning and
+    /// slows to a stop. Held still before lifting, or a mouse, it doesn't; a tap stops a flick.
+    #[test]
+    fn a_finger_flick_keeps_the_orbit_turning_until_it_slows_or_a_tap_stops_it() {
+        for case in ["flick", "held", "tap", "mouse"] {
+            let ctx = crate::fonts::test_context();
+            let mut app = hover_app(false);
+            app.ui.show_origin = false;
+            app.finger_pointer = case != "mouse";
+            hover_frame(&mut app, &ctx, vec![]);
+            let start = projection(&app, app.viewport.rect.unwrap()).to_screen(Vec3::ZERO).unwrap() - vec2(60.0, 60.0);
+            let none = egui::Modifiers::default();
+            let press = |at: Pos2, pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: none };
+            hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(start), press(start, true)]);
+            let mut at = start;
+            for _ in 0..4 {
+                at += vec2(15.0, 0.0);
+                hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            }
+            if case == "held" {
+                for _ in 0..12 {
+                    hover_frame(&mut app, &ctx, vec![]);
+                }
+            }
+            hover_frame(&mut app, &ctx, vec![press(at, false)]);
+            let released = app.cam;
+            hover_frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+            match case {
+                "flick" => {
+                    assert!(app.viewport.coast.is_some(), "a flick coasts");
+                    assert_ne!(app.cam, released, "the model keeps turning after the finger lifts");
+                    let mut frames = 0;
+                    while app.viewport.coast.is_some() && frames < 600 {
+                        hover_frame(&mut app, &ctx, vec![]);
+                        frames += 1;
+                    }
+                    assert!(app.viewport.coast.is_none(), "a flick slows to a stop by itself");
+                    assert!(frames > 10, "and turns a while first ({frames} frames)");
+                    assert!(app.session.selection.is_empty(), "a flick selects nothing");
+                }
+                "tap" => {
+                    assert!(app.viewport.coast.is_some());
+                    let elsewhere = start + vec2(0.0, 40.0);
+                    hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(elsewhere), press(elsewhere, true)]);
+                    assert!(app.viewport.coast.is_none(), "a touch stops the flick");
+                    let stopped = app.cam;
+                    hover_frame(&mut app, &ctx, vec![press(elsewhere, false)]);
+                    hover_frame(&mut app, &ctx, vec![]);
+                    assert_eq!(app.cam, stopped, "and the view stays where it stopped");
+                }
+                _ => {
+                    assert!(app.viewport.coast.is_none(), "{case}: no flick");
+                    assert_eq!(app.cam, released, "{case}: the view stays where it was let go");
                 }
             }
         }
