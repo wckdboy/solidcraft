@@ -5666,15 +5666,42 @@ mod tests {
     /// view may turn freely (Free orbit); an upright view (the default) keeps its up.
     #[test]
     fn a_two_finger_twist_rolls_the_model_about_the_fingers_with_free_orbit() {
-        for free in [true, false] {
+        for (free, zoomed, on_geometry, upside_down) in
+            [(true, false, false, false), (true, true, false, false), (true, false, true, false), (true, false, false, true), (true, true, false, true), (false, false, false, false)]
+        {
             let ctx = crate::fonts::test_context();
             let mut app = hover_app(false);
             app.ui.show_origin = false;
             app.finger_pointer = true;
             app.preferences.free_orbit = free;
+            if upside_down {
+                // Turned past straight down to the underside, as a free orbit leaves it.
+                app.cam.pitch = -1.2;
+                app.cam.roll = std::f64::consts::PI - 0.3;
+            }
             hover_frame(&mut app, &ctx, vec![]);
             let rect = app.viewport.rect.unwrap();
-            let fingers = rect.center() + vec2(-120.0, 80.0);
+            let fingers = if on_geometry {
+                projection(&app, rect).to_screen(Vec3::ZERO).unwrap()
+            } else {
+                rect.center() + vec2(-120.0, 80.0)
+            };
+            if on_geometry {
+                // As the host sends a two-finger gesture: the first finger presses, and the
+                // second's arrival cancels that press (the pointer leaves, the button comes up
+                // far off).
+                let none = egui::Modifiers::default();
+                let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: none };
+                hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(fingers)]);
+                hover_frame(&mut app, &ctx, vec![button(fingers, true)]);
+                hover_frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+                hover_frame(&mut app, &ctx, vec![button(pos2(-1e4, -1e4), false)]);
+            }
+            if zoomed {
+                // A pinch first, and its fingers gone, as on the iPad.
+                hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(fingers), egui::Event::Zoom(1.6)]);
+                hover_frame(&mut app, &ctx, vec![egui::Event::PointerGone]);
+            }
             let anchor = crate::navigation::zoom_anchor(&mut app, rect, Some(fingers), true).unwrap();
             let other = anchor + app.cam.basis().0 * (app.cam.distance * 0.2);
             let before = app.cam;
@@ -5689,7 +5716,7 @@ mod tests {
             assert!((screen(&app, anchor) - fingers).length() < 0.5, "the point between the fingers stays under them");
             let now = screen(&app, other) - fingers;
             let turned = now.y.atan2(now.x) - was.y.atan2(was.x);
-            assert!((turned - 0.3).abs() < 0.01, "the model turns with the fingers: {turned}");
+            assert!((turned - 0.3).abs() < 0.01, "the model turns with the fingers (zoomed {zoomed}, on geometry {on_geometry}, upside down {upside_down}): {turned}");
             assert!((now.length() - was.length()).abs() < 0.5, "and keeps its size");
         }
     }
