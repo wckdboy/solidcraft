@@ -202,7 +202,18 @@ impl Write for BufferWriter {
 
 pub enum TaskPoll {
     Pending(Progress),
+    /// Still working, and here is the image so far (a progressive renderer's samples to date).
+    Glimpse(Progress, Glimpse),
     Complete(Vec<u8>),
+}
+
+/// A running job's image so far: straight-alpha sRGB8 RGBA, row-major, top row first. A
+/// watcher shows it until the finished frame replaces it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Glimpse {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// CPU product renderer with cooperative preparation, sorting, raster and PNG encoding.

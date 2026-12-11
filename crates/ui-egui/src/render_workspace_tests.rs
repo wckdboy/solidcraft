@@ -747,3 +747,63 @@ fn path_traced_images_ask_the_final_executor_for_their_samples_only_when_it_can_
     off.render_workspace.view.path_traced = true;
     assert_eq!(image_params(&off)["settings"]["mode"], "preview");
 }
+
+/// A job that shows a 4 × 2 glimpse in `shade`, then another in `shade + 1`, then completes.
+struct GlimpseWork(u8, u8);
+impl solidcraft_engine::render::job::ImageWork for GlimpseWork {
+    fn step(&mut self, _: usize) -> solidcraft_engine::render::job::Result<solidcraft_engine::render::job::TaskPoll> {
+        use solidcraft_engine::render::job::{Glimpse, Phase, Progress, TaskPoll};
+        self.1 += 1;
+        let progress = Progress { phase: Phase::Running, done: u64::from(self.1), total: 3 };
+        Ok(match self.1 {
+            1 | 2 => TaskPoll::Glimpse(progress, Glimpse { width: 4, height: 2, rgba: vec![self.0 + self.1 - 1; 32] }),
+            _ => TaskPoll::Complete(vec![1]),
+        })
+    }
+}
+struct GlimpseTracer;
+impl solidcraft_engine::render::job::ImageExecutor for GlimpseTracer {
+    fn descriptor(&self) -> solidcraft_engine::render::job::Result<ExecutorDescriptor> {
+        FakeTracer { available: true }.descriptor()
+    }
+    fn admit(
+        &self,
+        scene: &ProductScene,
+        request: &solidcraft_engine::render::job::ImageRequest,
+    ) -> solidcraft_engine::render::job::Result<solidcraft_engine::render::job::Admission> {
+        solidcraft_engine::render::job::admit(scene, &solidcraft_engine::render::job::ImageRequest { mode: RenderMode::Preview, ..request.clone() })
+    }
+    fn begin(
+        &self,
+        _: ProductScene,
+        _: solidcraft_engine::render::job::ImageRequest,
+        _: solidcraft_engine::render::job::CancelToken,
+    ) -> solidcraft_engine::render::job::Result<Box<dyn solidcraft_engine::render::job::ImageWork>> {
+        Ok(Box::new(GlimpseWork(100, 0)))
+    }
+}
+
+/// The Render panel shows the image of a running render as it clears: the latest glimpse at
+/// its size, uploaded once per new image (not every frame), replaced by the next.
+#[test]
+fn the_render_panel_shows_the_image_as_it_clears() {
+    use solidcraft_engine::render::job::{CpuHost, ImageRequest, JobId};
+    let host = CpuHost::cooperative_with(vec![Arc::new(GlimpseTracer)]).unwrap();
+    let request = ImageRequest { width: 4, height: 2, mode: RenderMode::Final, samples: Some(2), ..Default::default() };
+    let scene = ProductScene { meshes: Vec::new(), bounds: solidcraft_engine::geom::Aabb3::EMPTY };
+    let job = host.submit(JobId { session: 1, serial: 1, generation: 1 }, 1, scene, request).unwrap();
+    let ctx = egui::Context::default();
+    assert!(picture(&ctx, &job).is_none(), "nothing to show yet");
+    for _ in 0..10 {
+        if job.glimpse().unwrap().is_some() {
+            break;
+        }
+        host.pump(1).unwrap();
+    }
+    let first = picture(&ctx, &job).unwrap();
+    assert_eq!(first.size(), [4, 2]);
+    assert_eq!(picture(&ctx, &job).unwrap().id(), first.id(), "the same image isn't uploaded again");
+    host.pump(1).unwrap();
+    let second = picture(&ctx, &job).unwrap();
+    assert_ne!(second.id(), first.id(), "a new image replaces it");
+}

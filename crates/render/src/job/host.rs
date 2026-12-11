@@ -98,6 +98,8 @@ struct Data {
     progress: Progress,
     error: Option<JobError>,
     frame: Option<Arc<RenderFrame>>,
+    /// The latest image so far of a progressive job (kept after it completes).
+    glimpse: Option<Arc<super::Glimpse>>,
 }
 struct Record {
     id: JobId,
@@ -162,6 +164,12 @@ impl JobHandle {
         }
         drop(data);
         self.status()
+    }
+    /// The latest image so far of a progressive job, to show while it runs; the last one stays
+    /// once it has completed.
+    pub fn glimpse(&self) -> Result<Option<Arc<super::Glimpse>>> {
+        let data = self.0.data.lock().map_err(|_| JobError::new(ErrorCode::Internal, "render result lock poisoned"))?;
+        Ok(data.glimpse.clone())
     }
     pub fn frame(&self) -> Result<Option<Arc<RenderFrame>>> {
         let data = self.0.data.lock().map_err(|_| JobError::new(ErrorCode::Internal, "render result lock poisoned"))?;
@@ -239,6 +247,15 @@ impl Running {
         match result {
             TaskPoll::Pending(progress) => {
                 data.progress = progress;
+                Ok(true)
+            }
+            TaskPoll::Glimpse(progress, glimpse) => {
+                data.progress = progress;
+                // Only a whole image of the size it says.
+                let bytes = u64::from(glimpse.width) * u64::from(glimpse.height) * 4;
+                if glimpse.width > 0 && glimpse.height > 0 && glimpse.rgba.len() as u64 == bytes {
+                    data.glimpse = Some(Arc::new(glimpse));
+                }
                 Ok(true)
             }
             TaskPoll::Complete(png) => {
@@ -505,7 +522,7 @@ impl CpuHost {
             request,
             resolved,
             cancel: CancelToken::default(),
-            data: Mutex::new(Data { progress: Progress { phase: Phase::Queued, done: 0, total: 1 }, error: None, frame: None }),
+            data: Mutex::new(Data { progress: Progress { phase: Phase::Queued, done: 0, total: 1 }, error: None, frame: None, glimpse: None }),
             #[cfg(not(target_arch = "wasm32"))]
             done: Condvar::new(),
         }));

@@ -14,7 +14,7 @@ use crate::{BackendId, Camera, ExecutorDescriptor, ExecutorId, ProductScene, Ren
 mod host;
 mod image;
 pub use host::{CpuHost, HostKind, JobHandle, JobStatus, RenderFrame};
-pub use image::{Admission, CpuProduct, ImageTask, TaskPoll, admit};
+pub use image::{Admission, CpuProduct, Glimpse, ImageTask, TaskPoll, admit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

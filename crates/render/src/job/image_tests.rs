@@ -33,7 +33,7 @@ fn finish(mut task: ImageTask) -> Vec<u8> {
     for _ in 0..100_000 {
         match task.step(4096).unwrap() {
             TaskPoll::Complete(png) => return png,
-            TaskPoll::Pending(p) => assert!(p.done <= p.total, "{p:?}"),
+            TaskPoll::Pending(p) | TaskPoll::Glimpse(p, _) => assert!(p.done <= p.total, "{p:?}"),
         }
     }
     panic!("bounded fixture did not finish");

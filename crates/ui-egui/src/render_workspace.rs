@@ -316,6 +316,25 @@ pub fn panel(app: &mut SolveApp, ui: &mut egui::Ui) {
         });
 }
 
+/// The image of a render job to show: its latest glimpse (the image so far, or the finished one),
+/// as a texture uploaded once per new image.
+pub(crate) fn picture(ctx: &egui::Context, job: &solidcraft_engine::render::job::JobHandle) -> Option<egui::TextureHandle> {
+    type Shown = (Arc<solidcraft_engine::render::job::Glimpse>, egui::TextureHandle);
+    let glimpse = job.glimpse().ok()??;
+    let key = egui::Id::new(("render_picture", job.id().serial, job.id().session));
+    // Holding the shown glimpse keeps its address from being reused by a later one.
+    if let Some((shown, texture)) = ctx.data(|d| d.get_temp::<Shown>(key))
+        && Arc::ptr_eq(&shown, &glimpse)
+    {
+        return Some(texture);
+    }
+    let size = [usize::try_from(glimpse.width).ok()?, usize::try_from(glimpse.height).ok()?];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &glimpse.rgba);
+    let texture = ctx.load_texture("render_picture", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp::<Shown>(key, (glimpse, texture.clone())));
+    Some(texture)
+}
+
 fn image_controls(app: &mut SolveApp, ui: &mut egui::Ui) {
     ui.heading(app.tr("render.image_title"));
     ui.small(app.tr("render.opaque_image_summary"));
@@ -374,6 +393,12 @@ fn image_controls(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     let mut busy = false;
     if let Some(job) = app.render_workspace.view.job {
+        // The image as it clears, then the finished one, at the panel's width.
+        if let Some(texture) = app.session.render_job_handle(job).ok().and_then(|h| picture(ui.ctx(), &h)) {
+            let size = texture.size_vec2();
+            let scale = (ui.available_width() / size.x.max(1.0)).min(1.0);
+            ui.image((texture.id(), size * scale));
+        }
         match app.session.execute("render.status", &json!({"job":job})) {
             Ok(status) => {
                 let phase = status["progress"]["phase"].as_str().unwrap_or("unknown");
