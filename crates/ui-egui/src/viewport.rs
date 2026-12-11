@@ -5636,6 +5636,38 @@ mod tests {
         }
     }
 
+    /// Two fingers twisting turn the model with them about the point between them, when the
+    /// view may turn freely (Free orbit); an upright view (the default) keeps its up.
+    #[test]
+    fn a_two_finger_twist_rolls_the_model_about_the_fingers_with_free_orbit() {
+        for free in [true, false] {
+            let ctx = crate::fonts::test_context();
+            let mut app = hover_app(false);
+            app.ui.show_origin = false;
+            app.finger_pointer = true;
+            app.preferences.free_orbit = free;
+            hover_frame(&mut app, &ctx, vec![]);
+            let rect = app.viewport.rect.unwrap();
+            let fingers = rect.center() + vec2(-120.0, 80.0);
+            let anchor = crate::navigation::zoom_anchor(&mut app, rect, Some(fingers), true).unwrap();
+            let other = anchor + app.cam.basis().0 * (app.cam.distance * 0.2);
+            let before = app.cam;
+            let screen = |app: &SolveApp, p: Vec3| projection(app, rect).to_screen(p).unwrap();
+            let was = screen(&app, other) - fingers;
+            // Clockwise on screen, as egui and UIKit both measure it.
+            hover_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(fingers), egui::Event::Rotate(0.3)]);
+            if !free {
+                assert_eq!(app.cam, before, "an upright view doesn't roll");
+                continue;
+            }
+            assert!((screen(&app, anchor) - fingers).length() < 0.5, "the point between the fingers stays under them");
+            let now = screen(&app, other) - fingers;
+            let turned = now.y.atan2(now.x) - was.y.atan2(was.x);
+            assert!((turned - 0.3).abs() < 0.01, "the model turns with the fingers: {turned}");
+            assert!((now.length() - was.length()).abs() < 0.5, "and keeps its size");
+        }
+    }
+
     /// A fingertip (`finger_pointer`) needs no Ctrl: its drag from empty space orbits in every
     /// preset, with a tool on too; a tap still selects, a drag on geometry still drags it, and the
     /// end of an orbit selects nothing. A mouse's plain drag there still doesn't orbit.
