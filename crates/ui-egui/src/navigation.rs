@@ -127,6 +127,11 @@ pub(crate) fn pinch_factor(input: &egui::InputState) -> f32 {
         .fold(1.0, |acc, f| acc * f)
 }
 
+/// Two fingers' twist this frame in radians, clockwise on screen (0 = none).
+pub(crate) fn twist_radians(input: &egui::InputState) -> f32 {
+    input.events.iter().filter_map(|event| if let egui::Event::Rotate(r) = event { r.is_finite().then_some(*r) } else { None }).sum()
+}
+
 /// Zoom anchor: the model point under the cursor, else the target's depth.
 /// Preferences › Navigation › Zoom to the cursor (off: toward the view's centre).
 pub(crate) fn zoom_anchor(app: &mut SolveApp, rect: egui::Rect, hover: Option<egui::Pos2>, surface: bool) -> Option<Vec3> {
@@ -389,6 +394,17 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
             app.cam.zoom_at(f, anchor);
         }
     }
+    // Two fingers twisting turn the model with them about the point between them, when the view
+    // may turn freely (Preferences › Navigation › Free orbit); an upright view keeps its up.
+    let twist = ui.input(twist_radians);
+    if inside && twist != 0.0 && caps.orbit && app.preferences.free_orbit {
+        app.viewport.orbit_free = None;
+        app.cancel_view_animation();
+        let pivot = zoom_anchor(app, rect, hover, true).unwrap_or(app.cam.target);
+        let coords = app.cam.frame_coords(pivot);
+        app.cam.rotate_in_view(Vec3::new(0.0, 0.0, f64::from(twist)));
+        app.cam.place(pivot, coords);
+    }
     if inside && scroll != 0.0 {
         app.viewport.orbit_free = None;
         let f = (-scroll as f64 * 0.0015 * crate::prefs::zoom_sign(app)).exp();
@@ -552,7 +568,7 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
             (i.pointer.any_pressed(), i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })), i.stable_dt)
         });
         // Any other touch, key or navigation stops it.
-        let stop = pressed || key || dragging || motion.is_some() || !caps.orbit || pinch != 1.0 || pan != egui::Vec2::ZERO || scroll != 0.0;
+        let stop = pressed || key || dragging || motion.is_some() || !caps.orbit || pinch != 1.0 || twist != 0.0 || pan != egui::Vec2::ZERO || scroll != 0.0;
         app.viewport.coast = if stop { None } else { coast.step(app, rect, dt.min(0.1)) };
         if app.viewport.coast.is_some() {
             ui.ctx().request_repaint();
