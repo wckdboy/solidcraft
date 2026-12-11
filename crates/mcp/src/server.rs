@@ -38,6 +38,8 @@ pub struct Server {
     backend: Box<dyn Backend>,
     initialized: bool,
     scope: Option<PathScope>,
+    /// The name and title the handshake gives (`with_identity`).
+    identity: (String, String),
 }
 
 fn response(id: Value, result: Value) -> Value {
@@ -49,7 +51,13 @@ fn error(id: Value, code: i64, message: impl Into<String>) -> Value {
 
 impl Server {
     pub fn new(backend: Box<dyn Backend>) -> Self {
-        Self { backend, initialized: false, scope: None }
+        Self { backend, initialized: false, scope: None, identity: ("solidcraft".into(), "SolidCraft".into()) }
+    }
+    /// The name and title the server gives in its handshake: a host serving these tools as its
+    /// own (Trigon's `trigon-mcp`). The tools are the same.
+    pub fn with_identity(mut self, name: impl Into<String>, title: impl Into<String>) -> Self {
+        self.identity = (name.into(), title.into());
+        self
     }
     /// Confine the files tool calls may reach to `scope` (`None`: anywhere). `solidcraft-cli mcp`
     /// always sets one unless started with `--allow-any-path` (docs/mcp.md).
@@ -142,7 +150,7 @@ impl Server {
                 Ok(json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}, "resources": {"listChanged": false}},
-                    "serverInfo": {"name": "solidcraft", "title": "SolidCraft", "version": env!("CARGO_PKG_VERSION")},
+                    "serverInfo": {"name": self.identity.0, "title": self.identity.1, "version": env!("CARGO_PKG_VERSION")},
                     "instructions": format!("{INSTRUCTIONS} Backend: {}.", self.backend.describe()),
                 }))
             }

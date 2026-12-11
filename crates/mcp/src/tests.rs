@@ -68,6 +68,18 @@ fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-12)
 }
 
+/// A host serving the tools under its own name (Trigon's `trigon-mcp`) says so in the handshake;
+/// the tools stay the same.
+#[test]
+fn a_host_names_the_server() {
+    let mut s = server().with_identity("trigon", "Trigon");
+    let init = call(&mut s, 1, "initialize", json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}}));
+    assert_eq!(init["result"]["serverInfo"]["name"], "trigon");
+    assert_eq!(init["result"]["serverInfo"]["title"], "Trigon");
+    let tools = call(&mut s, 2, "tools/list", json!({}));
+    assert_eq!(tools["result"]["tools"], call(&mut server(), 2, "tools/list", json!({}))["result"]["tools"]);
+}
+
 #[test]
 fn handshake_and_tools_list() {
     let mut s = server();
