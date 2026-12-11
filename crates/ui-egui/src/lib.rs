@@ -1931,9 +1931,9 @@ mod picker_test_support;
 #[cfg(test)]
 mod test_support;
 
-/// A SolidCraft design file (`.solidcraft`, or a design saved as JSON), as opposed to a STEP or
-/// mesh file.
+/// A SolidCraft design file (`.solidcraft`, a design saved as JSON, or a host's own document
+/// around one), as opposed to a STEP or mesh file.
 fn is_design_path(path: &str) -> bool {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "solidcraft" | "solvecraft" | "json")
+    matches!(ext.as_str(), "solidcraft" | "solvecraft" | "json") || solidcraft_engine::host_document::for_path(path).is_some()
 }

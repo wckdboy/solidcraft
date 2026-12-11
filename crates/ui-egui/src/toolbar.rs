@@ -694,12 +694,16 @@ pub fn save(app: &mut SolveApp) {
 }
 
 pub(crate) fn save_as(app: &mut SolveApp) {
-    save_as_with_extension(app, solidcraft_engine::io::DESIGN_EXT);
+    save_as_with_extension(app, &solidcraft_engine::host_document::save_extension());
 }
 
 fn save_as_with_extension(app: &mut SolveApp, extension: &str) {
     let name = format!("{}.{extension}", app.session.doc.name);
-    app.pick_save(&name, &[solidcraft_engine::io::DESIGN_EXT, "json"], |app, path| {
+    // A host's own document first (Trigon's `.trigon`), then designs and JSON.
+    let mut types = solidcraft_engine::host_document::extensions();
+    types.extend([solidcraft_engine::io::DESIGN_EXT.to_string(), "json".to_string()]);
+    let types: Vec<&str> = types.iter().map(String::as_str).collect();
+    app.pick_save(&name, &types, |app, path| {
         // A save under way answers a closing tab when it ends.
         if let Some(path) = path
             && crate::save_job::start(app, "file.save_as", json!({"path": path}))
@@ -2964,7 +2968,10 @@ mod finger_customise_tests {
         h.step(&json!({"move":{"handle":"dropdown:solid.fillet"}})).unwrap();
         let pin = handle_at("dropdown_pin:solid.fillet").unwrap();
         finger(&mut h, vec![egui::Event::PointerGone]);
-        finger(&mut h, vec![egui::Event::PointerMoved(pin), press(pin, true), egui::Event::PointerMoved(pin), press(pin, false), egui::Event::PointerGone]);
+        finger(
+            &mut h,
+            vec![egui::Event::PointerMoved(pin), press(pin, true), egui::Event::PointerMoved(pin), press(pin, false), egui::Event::PointerGone],
+        );
         assert!(crate::toolbar_custom::pinned_on(&h.app, "MODEL", "solid.fillet").is_some(), "Fillet stays on the toolbar");
         assert!(h.app.dialog.as_ref().is_some_and(|d| format!("{:?}", d.kind).contains("Fillet")), "the tap started Fillet");
     }

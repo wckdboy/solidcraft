@@ -613,7 +613,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Document> {
 /// through the normal migrations.
 pub fn read_design_file(path: &str, notify: Option<impl FnOnce(DesignPreview)>) -> Result<(Document, Option<solidcraft_doc::SavedModel>)> {
     #[cfg(not(target_arch = "wasm32"))]
-    let mut source = {
+    let source = {
         crate::vfs::check(path).map_err(invalid)?;
         let metadata = std::fs::metadata(path).map_err(invalid)?;
         if !metadata.is_file() {
@@ -629,7 +629,23 @@ pub fn read_design_file(path: &str, notify: Option<impl FnOnce(DesignPreview)>) 
         file
     };
     #[cfg(target_arch = "wasm32")]
-    let mut source = Cursor::new(crate::vfs::read(path, MAX_DESIGN_BYTES).map_err(invalid)?);
+    let source = Cursor::new(crate::vfs::read(path, MAX_DESIGN_BYTES).map_err(invalid)?);
+    read_design_source(source, notify)
+}
+
+/// [`read_design_file`] for a design already in memory: a host's own document (Trigon's
+/// `.trigon`) holds a design's bytes inside it.
+pub fn read_design_bytes(bytes: Vec<u8>, notify: Option<impl FnOnce(DesignPreview)>) -> Result<(Document, Option<solidcraft_doc::SavedModel>)> {
+    if bytes.len() > MAX_DESIGN_BYTES {
+        return Err(invalid("file too large"));
+    }
+    read_design_source(Cursor::new(bytes), notify)
+}
+
+fn read_design_source<S: Read + Seek>(
+    mut source: S,
+    notify: Option<impl FnOnce(DesignPreview)>,
+) -> Result<(Document, Option<solidcraft_doc::SavedModel>)> {
     let size = source.seek(SeekFrom::End(0)).map_err(invalid)?;
     if size > MAX_DESIGN_BYTES as u64 {
         return Err(invalid("file too large"));

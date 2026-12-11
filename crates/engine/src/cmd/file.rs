@@ -62,6 +62,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 fn new_doc(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_(p, "name").unwrap_or("Untitled");
     s.replace_design(Session::new(Document::new(name)));
+    crate::host_document::reset_all();
     Ok(json!({"name": name}))
 }
 
@@ -276,6 +277,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         }
         fresh.undo.clear();
         s.replace_design(fresh);
+        crate::host_document::reset_all();
         let errors = s.model.results.iter().filter(|r| r.error.is_some()).count();
         let mut out = json!({"path": path, "features": s.doc.features.len(), "errors": errors, "bodies": r["bodies"], "warnings": r["warnings"]});
         for k in ["component", "component_name", "occurrence", "subcomponents", "rigid_joints", "stand_up", "system", "exporter", "exporter_up"] {
@@ -285,7 +287,26 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return Ok(out);
     }
-    let (mut doc, saved) = solidcraft_io::read_design_file(path, s.open_preview.take()).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    let (mut doc, saved, adopt) = match crate::host_document::for_path(path) {
+        // A host's own document: the design inside it.
+        Some(host) => {
+            let file = solidcraft_io::vfs::read(path, solidcraft_io::MAX_DESIGN_BYTES.saturating_mul(2))
+                .map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            let inside = host.unwrap(file).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            let (doc, saved) =
+                solidcraft_io::read_design_bytes(inside.design, s.open_preview.take()).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            (doc, saved, Some(inside.adopt))
+        }
+        None => {
+            let (doc, saved) =
+                solidcraft_io::read_design_file(path, s.open_preview.take()).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            (doc, saved, None)
+        }
+    };
+    match adopt {
+        Some(adopt) => adopt(),
+        None => crate::host_document::reset_all(),
+    }
     if let Some(stem) = default_name_for(&doc.name, path) {
         doc.name = stem;
     }
@@ -391,6 +412,11 @@ fn write_bytes(
         "container" => s.design_container(compression, preview, cache)?,
         "json" => solidcraft_io::write_design(&s.design()),
         _ => return Err(bad("file.save", "format must be container or json")),
+    };
+    // A host's own document wraps the design.
+    let bytes = match crate::host_document::for_path(path) {
+        Some(host) => host.wrap(bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?,
+        None => bytes,
     };
     // Atomic, keeping the version being replaced as `<file>.bak`.
     solidcraft_io::write_atomic(std::path::Path::new(path), &bytes, true).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
@@ -646,6 +672,7 @@ fn recover(s: &mut Session, p: &Value) -> Result<Value> {
         doc.name = stem;
     }
     s.replace_design(Session::new(doc));
+    crate::host_document::reset_all();
     s.path = entry.path.clone();
     s.mark_unsaved();
     if bool_(p, "discard").unwrap_or(false) {

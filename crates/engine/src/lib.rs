@@ -13,6 +13,7 @@ pub mod control_auth;
 pub mod crash;
 pub mod frames;
 pub mod fuzz;
+pub mod host_document;
 pub mod licences;
 pub mod occurrences;
 pub mod params;
