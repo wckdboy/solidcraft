@@ -14,7 +14,7 @@
 //! placeholder, and `every_master_parses` holds that none do.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use tiny_skia as sk;
 
@@ -610,6 +610,35 @@ fn table() -> &'static (HashMap<&'static str, Entry>, HashMap<&'static str, Entr
     })
 }
 
+/// Icons a host draws its own way (`install_host_icons`): master id → drawing, used instead of
+/// SolidCraft's master and its small variant at every size.
+fn host() -> &'static RwLock<HashMap<&'static str, &'static Doc>> {
+    static H: OnceLock<RwLock<HashMap<&'static str, &'static Doc>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+fn host_icon(master: &str) -> Option<(&'static str, &'static Doc)> {
+    host().read().ok()?.get_key_value(master).map(|(k, d)| (*k, *d))
+}
+
+/// A host's own icons (id, SVG source in this module's 64-unit format and paint roles), drawn
+/// instead of SolidCraft's masters of those ids, and of every alias of them (in the alias's
+/// accent). New ids are allowed. Install them before the first frame: drawn icons are cached.
+/// Every drawing is parsed first; with any that doesn't parse none is installed.
+pub fn install_host_icons(icons: &[(&str, &str)]) -> Result<(), String> {
+    let mut parsed = Vec::with_capacity(icons.len());
+    for (id, src) in icons {
+        parsed.push((*id, Doc::parse(src).map_err(|e| format!("icon {id}: {e}"))?));
+    }
+    let mut map = host().write().map_err(|_| "host icons are poisoned".to_string())?;
+    for (id, doc) in parsed {
+        // Installed once per process by the host; kept for its whole life.
+        let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+        map.insert(id, Box::leak(Box::new(doc)));
+    }
+    Ok(())
+}
+
 /// A resolved icon: the master to draw and the accent it is drawn in.
 #[derive(Clone, Copy, Debug)]
 pub struct Resolved {
@@ -653,6 +682,9 @@ pub fn resolve(name: &str) -> Resolved {
 fn resolve_master(name: &str) -> Resolved {
     let (big, _) = table();
     let placeholder = Resolved { master: PLACEHOLDER, accent: None, placeholder: true };
+    if let Some((k, _)) = host_icon(name).filter(|_| !ALIASES.iter().any(|(a, _, _)| *a == name)) {
+        return Resolved { master: k, accent: default_accent(name), placeholder: false };
+    }
     if let Some((_, master, accent)) = ALIASES.iter().find(|(a, _, _)| *a == name) {
         return match big.get_key_value(master) {
             Some((k, _)) => Resolved { master: k, accent: accent_index(accent).or_else(|| default_accent(name)), placeholder: false },
@@ -667,6 +699,9 @@ fn resolve_master(name: &str) -> Resolved {
 
 /// The master to draw at `px` pixels: the small-slot variant where one exists.
 pub fn doc_for(master: &str, px: u32) -> Option<&'static Doc> {
+    if let Some((_, doc)) = host_icon(master) {
+        return Some(doc);
+    }
     let (big, small) = table();
     if let Some(e) = small.get(master).filter(|_| px <= 24) {
         return Some(&e.doc);
@@ -694,6 +729,25 @@ mod tests {
             }
         }
         assert!(table().0.contains_key(PLACEHOLDER), "the placeholder master exists");
+    }
+
+    /// A host's own drawing of an icon is drawn instead of SolidCraft's at every size, an alias
+    /// of it follows it with the alias's accent, and a drawing that doesn't parse is refused.
+    #[test]
+    fn a_hosts_icons_replace_solidcrafts_at_every_size() {
+        const OWN: &str = r#"<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="none" stroke="currentColor" stroke-width="5.6"/></svg>"#;
+        assert!(install_host_icons(&[("host_test_only", OWN)]).is_ok());
+        let r = resolve("host_test_only");
+        assert!(!r.placeholder, "a host's new id resolves");
+        let own = Doc::parse(OWN).ok();
+        for px in [16, 24, 48, 64] {
+            let drawn = doc_for(r.master, px).and_then(|d| render(d, Look { dark: true, accent: None, vision: Default::default() }, px));
+            let wanted = own.as_ref().and_then(|d| render(d, Look { dark: true, accent: None, vision: Default::default() }, px));
+            assert_eq!(drawn.map(|p| p.data().to_vec()), wanted.map(|p| p.data().to_vec()), "the host's drawing at {px} px");
+        }
+        let err = install_host_icons(&[("host_test_broken", "<svg")]);
+        assert!(err.is_err(), "a drawing that doesn't parse is refused");
+        assert!(resolve("host_test_broken").placeholder);
     }
 
     #[test]
