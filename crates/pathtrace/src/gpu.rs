@@ -47,6 +47,8 @@ pub struct Settings {
     pub sample_clamp: f32,
     /// Next-event estimation against the environment (off only for tests of the BSDF path).
     pub next_event: bool,
+    /// Denoise the developed image ([`crate::denoise`]); off keeps the plain sample average.
+    pub denoise: bool,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             transparent_background: false,
             sample_clamp: 0.0,
             next_event: true,
+            denoise: false,
         }
     }
 }
@@ -123,7 +126,13 @@ impl Gpu {
         let storage = |read_only| wgpu::BufferBindingType::Storage { read_only };
         let trace_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pathtrace trace"),
-            entries: &[entry(0, wgpu::BufferBindingType::Uniform), entry(1, storage(true)), entry(2, storage(true)), entry(3, storage(false))],
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Uniform),
+                entry(1, storage(true)),
+                entry(2, storage(true)),
+                entry(3, storage(false)),
+                entry(7, storage(false)),
+            ],
         });
         let tone_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pathtrace tonemap"),
@@ -267,6 +276,8 @@ pub struct Tracer {
     params: [[u32; 4]; 12],
     params_buf: wgpu::Buffer,
     accum: wgpu::Buffer,
+    /// The denoiser's guides (albedo and hit, normal), two per pixel, summed like `accum`.
+    guide: wgpu::Buffer,
     out: wgpu::Buffer,
     tone_buf: wgpu::Buffer,
     trace_bind: wgpu::BindGroup,
@@ -310,7 +321,8 @@ impl Tracer {
         let need = gpu_bytes(bvh.nodes.len(), scene.triangles.len(), scene.materials.len(), tables.data.len(), pixels)
             .ok_or_else(|| Error::Limit("GPU buffer size overflow".into()))?;
         let max = gpu.max_binding();
-        for (bytes, what) in need.iter().zip(["scene", "environment", "accumulation", "output"]) {
+        let guide_bytes = need[2].checked_mul(2).ok_or_else(|| Error::Limit("GPU buffer size overflow".into()))?;
+        for (bytes, what) in need.iter().chain([&guide_bytes]).zip(["scene", "environment", "accumulation", "output", "denoising guide"]) {
             if *bytes > max {
                 return Err(Error::Limit(format!("the {what} buffer needs {bytes} bytes; this GPU binds at most {max}")));
             }
@@ -340,6 +352,12 @@ impl Tracer {
         let accum = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pathtrace accumulation"),
             size: need[2],
+            usage: storage | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let guide = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pathtrace denoising guide"),
+            size: guide_bytes,
             usage: storage | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
@@ -363,6 +381,7 @@ impl Tracer {
                 wgpu::BindGroupEntry { binding: 1, resource: scene_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: env_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: accum.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: guide.as_entire_binding() },
             ],
         });
         let tone_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -377,7 +396,21 @@ impl Tracer {
         if let Some(e) = caught(guard) {
             return Err(Error::Gpu(format!("allocating the render's buffers: {e}")));
         }
-        Ok(Tracer { gpu, settings, params, params_buf, accum, out, tone_buf, trace_bind, tone_bind, samples: 0, _scene: scene_buf, _env: env_buf })
+        Ok(Tracer {
+            gpu,
+            settings,
+            params,
+            params_buf,
+            accum,
+            guide,
+            out,
+            tone_buf,
+            trace_bind,
+            tone_bind,
+            samples: 0,
+            _scene: scene_buf,
+            _env: env_buf,
+        })
     }
 
     fn params(
@@ -432,6 +465,11 @@ impl Tracer {
             [env.height(), u32::from(settings.next_event && tables.total > 0.0), 0, 0],
             [tables.total.to_bits(), (settings.environment_intensity as f32).to_bits(), (eps as f32).to_bits(), settings.sample_clamp.to_bits()],
         ])
+    }
+
+    /// What this render was set up with.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     pub fn samples(&self) -> u32 {
@@ -546,6 +584,36 @@ impl Tracer {
             out.push([c(0), c(1), c(2), c(3)]);
         }
         Ok(out)
+    }
+
+    /// Denoise the samples so far in place ([`crate::denoise`]): the developed image and
+    /// [`Self::radiance`] show the result. More samples after this add to the denoised sum, so
+    /// denoise once, after the last sample.
+    pub fn denoise(&mut self) -> Result<()> {
+        if self.samples == 0 {
+            return Ok(());
+        }
+        let (w, h) = (self.settings.width as usize, self.settings.height as usize);
+        let pixels = (w * h) as u64;
+        let color = self.radiance()?;
+        let raw = self.read(&self.guide, pixels * 32, |_| {})?;
+        let float = |px: &[u8], i: usize| px.get(i * 4..i * 4 + 4).and_then(|b| b.try_into().ok()).map_or(0.0, f32::from_le_bytes);
+        let mut albedo = reserve(w * h)?;
+        let mut normal = reserve(w * h)?;
+        for px in raw.as_chunks::<32>().0 {
+            // The albedo averaged over the samples that hit a surface; the normals' mean direction.
+            let hits = float(px, 3);
+            albedo.push(if hits > 0.0 { [float(px, 0) / hits, float(px, 1) / hits, float(px, 2) / hits] } else { [0.0; 3] });
+            let n = [float(px, 4), float(px, 5), float(px, 6)];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            normal.push(if len > 1e-6 { [n[0] / len, n[1] / len, n[2] / len] } else { [0.0; 3] });
+        }
+        let clean = crate::denoise::denoise(&crate::denoise::Image { width: w, height: h, color: &color, albedo: &albedo, normal: &normal });
+        // Back into the accumulation as a sum, as the tone map expects.
+        let n = self.samples as f32;
+        let summed: Vec<[f32; 4]> = clean.iter().map(|c| c.map(|v| v * n)).collect();
+        self.gpu.queue.write_buffer(&self.accum, 0, &bytes(&summed, f32::to_le_bytes)?);
+        Ok(())
     }
 
     /// The developed image: straight-alpha sRGB8 RGBA, row-major, top row first.
