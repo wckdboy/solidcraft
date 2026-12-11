@@ -232,6 +232,8 @@ impl Work {
             transparent_background: self.request.transparent_background,
             sample_clamp: 0.0,
             next_event: true,
+            // A final render is developed denoised: far fewer samples look clean.
+            denoise: true,
         }
     }
 }
@@ -262,6 +264,9 @@ impl ImageWork for Work {
                         done: u64::from(done),
                         total: u64::from(self.samples),
                     }));
+                }
+                if tracer.settings().denoise {
+                    tracer.denoise().map_err(job_error)?;
                 }
                 let rgba = tracer.rgba8().map_err(job_error)?;
                 drop(tracer);

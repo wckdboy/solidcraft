@@ -541,6 +541,10 @@ GPL code). The methods and their sources:
   Algorithms for Random Number Generation", 2014.
 - Tone curve: K. Narkowicz, "ACES Filmic Tone Mapping Curve" (2016), a rational fit of the
   ACES reference rendering transform; sRGB encoding per IEC 61966-2-1.
+- Denoiser (`denoise.rs`): H. Dammertz, D. Sewtz, J. Hanika and H. P. A. Lensch,
+  "Edge-Avoiding À-Trous Wavelet Transform for fast Global Illumination Filtering", HPG 2010
+  (B3-spline à-trous passes with normal and colour edge stopping), filtering the lighting with
+  the first-hit albedo divided out, a common practice since; the tolerances are SolidCraft's.
 
 ## File-format crates
 

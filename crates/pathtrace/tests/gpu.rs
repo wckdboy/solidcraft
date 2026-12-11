@@ -295,3 +295,55 @@ fn limits_and_cancellation_are_errors_not_crashes() {
     assert!(none.submit(JobId { session: 3, serial: 1, generation: 1 }, 1, product(), request(RenderMode::Final, None)).is_err());
     let _ = scene::MAX_TRIANGLES;
 }
+
+/// A few-sample render, denoised, is much closer to the converged image than the same samples
+/// undenoised, and as bright: a sphere in a box corner under the studio (shadows, creases and
+/// bounced light to keep).
+#[test]
+fn a_denoised_few_sample_render_is_closer_to_the_converged_one() {
+    let Some(gpu) = gpu() else { return };
+    let m = Material::from_surface(OpaqueSurface::new(Vec3::new(0.7, 0.6, 0.5), 0.0, 0.6, 1.5).unwrap());
+    let scene = flat(
+        &[
+            sphere(Vec3::new(0.0, 0.0, 8.0), 8.0, 48, 96),
+            cuboid(Vec3::new(-30.0, -30.0, -2.0), Vec3::new(30.0, 30.0, 0.0)),
+            cuboid(Vec3::new(-30.0, 12.0, 0.0), Vec3::new(30.0, 14.0, 30.0)),
+        ],
+        m,
+    );
+    let env = Environment::studio();
+    let settings = Settings { camera: ortho(StandardView::Iso, 80.0), width: 96, height: 72, ..Default::default() };
+    let bvh = bvh::build(&scene.triangles, &|| false).unwrap();
+    let take = |samples: u32, seed: u32, denoise: bool| {
+        let mut t = Tracer::new(gpu.clone(), &scene, &bvh, &env, Settings { seed, denoise, ..settings.clone() }).unwrap();
+        t.sample(samples).unwrap();
+        if denoise {
+            t.denoise().unwrap();
+        }
+        t.radiance().unwrap()
+    };
+    let truth = take(1024, 7, false);
+    let noisy = take(4, 1, false);
+    let clean = take(4, 1, true);
+    let compare = |img: &[[f32; 4]]| {
+        let (mut se, mut sum, mut sum_truth, mut n) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+        for (a, b) in img.iter().zip(&truth) {
+            if a[3] >= 1.0 && b[3] >= 1.0 {
+                for k in 0..3 {
+                    let (x, y) = (f64::from(a[k].min(4.0)), f64::from(b[k].min(4.0)));
+                    se += (x - y).powi(2);
+                    sum += x;
+                    sum_truth += y;
+                }
+                n += 3;
+            }
+        }
+        ((se / n.max(1) as f64).sqrt(), sum / n.max(1) as f64, sum_truth / n.max(1) as f64)
+    };
+    let (noisy_err, noisy_mean, _) = compare(&noisy);
+    eprintln!("4 spp mean {noisy_mean:.4}");
+    let (clean_err, mean, mean_truth) = compare(&clean);
+    eprintln!("4 spp error {noisy_err:.4}, denoised {clean_err:.4}; mean {mean:.4} vs converged {mean_truth:.4}");
+    assert!(clean_err < noisy_err * 0.5, "denoising halves the error at least: {noisy_err} → {clean_err}");
+    assert!((mean - mean_truth).abs() < 0.02 * mean_truth, "and keeps the brightness: {mean} vs {mean_truth}");
+}

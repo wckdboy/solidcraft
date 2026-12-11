@@ -23,6 +23,7 @@
 
 pub mod bsdf;
 pub mod bvh;
+pub mod denoise;
 pub mod env;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod executor;
