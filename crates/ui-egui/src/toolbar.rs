@@ -1698,7 +1698,14 @@ fn dropdown_row(app: &SolveApp, ui: &mut egui::Ui, c: &'static solidcraft_engine
     }
     let tip = if pinned { "Remove from Toolbar" } else { "Pin to Toolbar" };
     if pin.on_hover_text(tip).clicked() {
-        return RowAction::TogglePin;
+        // A finger never hovers, so it never saw the pin: its tap is on the row (touch and hold
+        // the row for Pin or Remove).
+        if !app.finger_pointer {
+            return RowAction::TogglePin;
+        }
+        if info.enabled {
+            return RowAction::Start;
+        }
     }
     // A disabled row says why; a documented command also shows its help (#2758).
     let reason = info.disabled_reason.as_deref().filter(|_| !info.enabled);
@@ -2929,5 +2936,51 @@ mod fill_width_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod finger_customise_tests {
+    use super::*;
+    use crate::scenario::{Harness, handle_at};
+
+    fn finger(h: &mut Harness, events: Vec<egui::Event>) {
+        h.app.finger_pointer = true;
+        h.app.synthetic.extend(events);
+        h.frames(10);
+    }
+
+    fn press(at: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() }
+    }
+
+    /// A finger can't hover, so it never sees a drop-down row's pin: a tap where the pin would
+    /// be starts the command like the rest of the row, and the toolbar stays as it was. A mouse
+    /// still pins and unpins there.
+    #[test]
+    fn a_fingers_tap_at_a_rows_end_starts_the_command_and_leaves_the_toolbar() {
+        let mut h = Harness::new();
+        h.step(&json!({"click":{"handle":"panel:MODEL:MODIFY"}})).unwrap();
+        h.step(&json!({"move":{"handle":"dropdown:solid.fillet"}})).unwrap();
+        let pin = handle_at("dropdown_pin:solid.fillet").unwrap();
+        finger(&mut h, vec![egui::Event::PointerGone]);
+        finger(&mut h, vec![egui::Event::PointerMoved(pin), press(pin, true), egui::Event::PointerMoved(pin), press(pin, false), egui::Event::PointerGone]);
+        assert!(crate::toolbar_custom::pinned_on(&h.app, "MODEL", "solid.fillet").is_some(), "Fillet stays on the toolbar");
+        assert!(h.app.dialog.as_ref().is_some_and(|d| format!("{:?}", d.kind).contains("Fillet")), "the tap started Fillet");
+    }
+
+    /// A finger's swipe that starts on a toolbar button doesn't take the button off the toolbar.
+    #[test]
+    fn a_fingers_drag_off_a_toolbar_button_leaves_it_there() {
+        let mut h = Harness::new();
+        let from = handle_at("toolbar:sketch.create").unwrap();
+        let mut events = vec![egui::Event::PointerMoved(from), press(from, true)];
+        for i in 1..=12 {
+            events.push(egui::Event::PointerMoved(from + egui::vec2(0.0, 40.0 * i as f32)));
+        }
+        let to = from + egui::vec2(0.0, 480.0);
+        events.extend([press(to, false), egui::Event::PointerGone]);
+        finger(&mut h, events);
+        assert!(crate::toolbar_custom::pinned_on(&h.app, "MODEL", "sketch.create").is_some(), "New Sketch stays on the toolbar");
     }
 }
