@@ -242,6 +242,7 @@ fn executor_renders_a_png_through_the_job_host() {
     let job = host.submit(JobId { session: 1, serial: 1, generation: 1 }, 1, product(), request(RenderMode::Final, Some(16))).unwrap();
     assert_eq!(job.status().unwrap().resolved.executor.as_str(), "gpu-pathtrace");
     let mut last = 0;
+    let mut glimpsed_while_running = false;
     for _ in 0..10_000 {
         if !host.pump(4096).unwrap() {
             break;
@@ -249,7 +250,14 @@ fn executor_renders_a_png_through_the_job_host() {
         let p = job.status().unwrap().progress;
         assert!(p.done >= last || p.phase != Phase::Running, "progress does not go back");
         last = p.done;
+        if p.phase == Phase::Running
+            && let Some(g) = job.glimpse().unwrap()
+        {
+            assert_eq!((g.width, g.height, g.rgba.len()), (96, 64, 96 * 64 * 4), "a whole image so far");
+            glimpsed_while_running = true;
+        }
     }
+    assert!(glimpsed_while_running, "the image so far is there to watch while it renders");
     let status = job.status().unwrap();
     assert_eq!(status.progress.phase, Phase::Completed, "{:?}", status.error);
     let frame = job.frame().unwrap().unwrap();
@@ -259,6 +267,9 @@ fn executor_renders_a_png_through_the_job_host() {
     // The gold ball is lit: its centre is neither background nor black.
     let c = img.get_pixel(48, 26).0;
     assert!(c[0] > 40 && c[0] > c[2], "{c:?}");
+    // The last glimpse is the finished image.
+    let last = job.glimpse().unwrap().unwrap();
+    assert_eq!(last.rgba, img.into_raw(), "the last glimpse is the frame");
 
     let preview = host.submit(JobId { session: 1, serial: 2, generation: 2 }, 1, product(), request(RenderMode::Preview, None)).unwrap();
     assert_eq!(preview.status().unwrap().resolved.executor.as_str(), "cpu-product");

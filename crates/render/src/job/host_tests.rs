@@ -1,4 +1,5 @@
 use super::*;
+use crate::job::Glimpse;
 use crate::{Camera, RenderFeature};
 use solidcraft_geom::{Aabb3, Mesh};
 
@@ -224,4 +225,54 @@ fn older_requests_without_the_progressive_fields_still_deserialize() {
     .unwrap();
     assert_eq!((old.mode, old.samples, old.environment_intensity), (crate::RenderMode::Preview, None, 1.0));
     assert!(old.neutral_lighting());
+}
+
+/// A job that shows two glimpses of its image, then completes.
+struct Glimpsing(u32);
+impl ImageWork for Glimpsing {
+    fn step(&mut self, _units: usize) -> Result<TaskPoll> {
+        self.0 += 1;
+        let progress = Progress { phase: Phase::Running, done: u64::from(self.0), total: 3 };
+        match self.0 {
+            1 => Ok(TaskPoll::Glimpse(progress, Glimpse { width: 2, height: 1, rgba: vec![10; 8] })),
+            2 => Ok(TaskPoll::Glimpse(progress, Glimpse { width: 2, height: 1, rgba: vec![20; 8] })),
+            _ => Ok(TaskPoll::Complete(vec![7])),
+        }
+    }
+}
+struct GlimpseStub;
+impl ImageExecutor for GlimpseStub {
+    fn descriptor(&self) -> Result<ExecutorDescriptor> {
+        Stub { id: "gpu-glimpse", panic_on_begin: false }.descriptor()
+    }
+    fn admit(&self, scene: &ProductScene, request: &ImageRequest) -> Result<Admission> {
+        Stub { id: "gpu-glimpse", panic_on_begin: false }.admit(scene, request)
+    }
+    fn begin(&self, _scene: ProductScene, _request: ImageRequest, _cancel: CancelToken) -> Result<Box<dyn ImageWork>> {
+        Ok(Box::new(Glimpsing(0)))
+    }
+}
+
+/// A progressive job's latest glimpse of its image is there to show while it runs, counts as
+/// progress, and the last one stays once it completes.
+#[test]
+fn a_running_job_shows_its_latest_glimpse_and_keeps_the_last() {
+    let host = CpuHost::cooperative_with(vec![Arc::new(GlimpseStub)]).unwrap();
+    let job = host.submit(id(1, 1), 5, empty(), ImageRequest { mode: crate::RenderMode::Final, samples: Some(3), ..request() }).unwrap();
+    assert!(job.glimpse().unwrap().is_none(), "nothing yet");
+    // Starting the job takes the host's first pumps; then each step is one pump.
+    for _ in 0..10 {
+        if job.glimpse().unwrap().is_some() {
+            break;
+        }
+        host.pump(1).unwrap();
+    }
+    let first = job.glimpse().unwrap();
+    assert!(first.as_ref().is_some_and(|g| (g.width, g.height, g.rgba[0]) == (2, 1, 10)), "the first glimpse");
+    assert_eq!(job.status().unwrap().progress.phase, Phase::Running, "still running");
+    host.pump(1).unwrap();
+    assert!(job.glimpse().unwrap().is_some_and(|g| g.rgba[0] == 20), "the latest replaces it");
+    drain(&host);
+    assert_eq!(job.status().unwrap().progress.phase, Phase::Completed);
+    assert!(job.glimpse().unwrap().is_some_and(|g| g.rgba[0] == 20), "the last stays to look at");
 }

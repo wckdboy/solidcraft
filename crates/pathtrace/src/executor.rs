@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use solidcraft_render::job::{Admission, CancelToken, ErrorCode, ImageExecutor, ImageRequest, ImageWork, JobError, Phase, Progress, TaskPoll};
+use solidcraft_render::job::{
+    Admission, CancelToken, ErrorCode, Glimpse, ImageExecutor, ImageRequest, ImageWork, JobError, Phase, Progress, TaskPoll,
+};
 use solidcraft_render::{
     Availability, ExecutorDescriptor, ExecutorId, ProductScene, RenderFeature, RenderFormat, RenderLimits, RenderMode, RenderOperation,
     RenderProfile, ScratchLayout,
@@ -204,6 +206,8 @@ impl ImageExecutor for PathTraceExecutor {
 enum Stage {
     Prepare(Box<ProductScene>),
     Trace(Box<Tracer>),
+    /// The developed image, shown as the last glimpse, to encode next.
+    Encode(Vec<u8>),
     Done,
 }
 
@@ -258,18 +262,24 @@ impl ImageWork for Work {
                 if remaining > 0 {
                     tracer.sample(remaining.min(self.per_step)).map_err(job_error)?;
                     let done = tracer.samples();
+                    let progress = Progress { phase: Phase::Running, done: u64::from(done), total: u64::from(self.samples) };
+                    // The image so far, to watch it clear (not yet denoised: that is the end's).
+                    let rgba = tracer.rgba8().map_err(job_error)?;
                     self.stage = Stage::Trace(tracer);
-                    return Ok(TaskPoll::Pending(Progress {
-                        phase: if done < self.samples { Phase::Running } else { Phase::Encoding },
-                        done: u64::from(done),
-                        total: u64::from(self.samples),
-                    }));
+                    return Ok(TaskPoll::Glimpse(progress, Glimpse { width: self.request.width, height: self.request.height, rgba }));
                 }
                 if tracer.settings().denoise {
                     tracer.denoise().map_err(job_error)?;
                 }
                 let rgba = tracer.rgba8().map_err(job_error)?;
                 drop(tracer);
+                self.cancel.check()?;
+                // The finished image shows while it is encoded, and stays shown after.
+                self.stage = Stage::Encode(rgba.clone());
+                let progress = Progress { phase: Phase::Encoding, done: u64::from(self.samples), total: u64::from(self.samples) };
+                Ok(TaskPoll::Glimpse(progress, Glimpse { width: self.request.width, height: self.request.height, rgba }))
+            }
+            Stage::Encode(rgba) => {
                 self.cancel.check()?;
                 Ok(TaskPoll::Complete(encode_png(self.request.width, self.request.height, &rgba).map_err(job_error)?))
             }
