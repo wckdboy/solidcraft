@@ -360,6 +360,10 @@ pub struct Services {
     pub agent_http: Option<agent_chat::backend::HttpFn>,
     /// The system keychain, for API agents' keys; None: keys can't be stored.
     pub secrets: Option<std::sync::Arc<dyn agent_chat::backend::Secrets>>,
+    /// A host's own looks over the design's in the Render workspace's preview (Trigon's
+    /// materials): changes the product scene the preview draws. The host calls
+    /// `render_workspace::invalidate_scene` when its looks change. None: the design's looks.
+    pub product_looks: Option<Box<dyn Fn(&mut solidcraft_engine::render::ProductScene)>>,
 }
 
 pub struct SolveApp {

@@ -807,3 +807,21 @@ fn the_render_panel_shows_the_image_as_it_clears() {
     let second = picture(&ctx, &job).unwrap();
     assert_ne!(second.id(), first.id(), "a new image replaces it");
 }
+
+/// A host's looks reach the preview's scene, and so its GPU key (a changed look uploads again).
+#[test]
+fn the_preview_draws_the_hosts_looks_over_the_designs() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length":10,"width":20,"height":5,"body_name":"Product"})).unwrap();
+    let plain = preview_scene(&h.app).unwrap();
+    assert!(plain.meshes[0].surface.is_none());
+    let gold = solidcraft_engine::render::surface::OpaqueSurface::new(solidcraft_engine::geom::Vec3::new(1.0, 0.77, 0.34), 1.0, 0.12, 1.5).unwrap();
+    h.app.services.product_looks = Some(Box::new(move |scene: &mut ProductScene| {
+        for m in &mut scene.meshes {
+            m.surface = Some(gold);
+        }
+    }));
+    let looked = preview_scene(&h.app).unwrap();
+    assert_eq!(looked.meshes[0].surface, Some(gold));
+    assert_ne!(gpu_scene(&plain).unwrap().0, gpu_scene(&looked).unwrap().0, "a new look is a new upload");
+}

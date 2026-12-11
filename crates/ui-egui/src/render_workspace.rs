@@ -565,6 +565,16 @@ pub fn preview_size(executor: Option<&ExecutorDescriptor>, full: (u64, u64)) -> 
     executor.and_then(|e| e.fit(full.0, full.1)).unwrap_or(full)
 }
 
+/// The product scene the preview draws: the design's, with the host's own looks over it
+/// ([`crate::Services::product_looks`]).
+pub fn preview_scene(app: &SolveApp) -> Result<ProductScene, String> {
+    let mut scene = solidcraft_engine::product_scene::extract(&app.session).map_err(|e| e.to_string())?;
+    if let Some(looks) = &app.services.product_looks {
+        looks(&mut scene);
+    }
+    Ok(scene)
+}
+
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let rect = ui.max_rect();
     app.viewport.rect = Some(rect);
@@ -607,7 +617,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         app.session.visibility.hidden_occurrences.hash(&mut visibility);
         let signature = (app.session.revision, Arc::as_ptr(&app.session.world_state()) as usize, visibility.finish());
         if app.render_workspace.scene_signature != Some(signature) {
-            let scene = solidcraft_engine::product_scene::extract(&app.session).map_err(|e| e.to_string())?;
+            let scene = preview_scene(app)?;
             let (key, gpu) = gpu_scene(&scene)?;
             if app.render_workspace.key != Some(key) {
                 if let Ok(mut slot) = app.render_workspace.slot.lock() {
