@@ -3860,9 +3860,9 @@ pub(crate) fn refresh_layout(app: &mut SolveApp, scale: f32) {
             }
         }
         app.viewport.layout = Some(if app.ui.layout == crate::shell::LayoutMode::Docked {
-            crate::viewport_layout::Layout::sized(rect, rect, &docks, scale, app.preferences.navigator_style, crate::viewport_layout::nav_pitch(app))
+            crate::viewport_layout::Layout::sized(rect, rect, &docks, scale, app.preferences.navigator_style, crate::viewport_layout::nav_bar(app))
         } else {
-            crate::viewport_layout::Layout::sized(rect, content, &docks, scale, app.preferences.navigator_style, crate::viewport_layout::nav_pitch(app))
+            crate::viewport_layout::Layout::sized(rect, content, &docks, scale, app.preferences.navigator_style, crate::viewport_layout::nav_bar(app))
         });
     }
 }

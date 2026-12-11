@@ -49,20 +49,40 @@ pub const TOUCH_NAV_PITCH: f32 = 44.0;
 
 /// The navigation bar's button spacing for this layout.
 pub fn nav_pitch(app: &crate::SolveApp) -> f32 {
-    if app.preferences.touch_layout { TOUCH_NAV_PITCH } else { NAV_PITCH }
+    nav_bar(app).pitch
+}
+
+/// How the navigation bar is laid out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavBar {
+    /// Button spacing, points.
+    pub pitch: f32,
+    /// Centred on the whole view (a tablet's bar), pushed only as far as panels require; else
+    /// centred in the room beside them.
+    pub centred_on_view: bool,
+}
+
+/// The navigation bar for this layout: finger-sized and centred on the view with the touch
+/// layout, compact and centred beside the panels with a mouse.
+pub fn nav_bar(app: &crate::SolveApp) -> NavBar {
+    if app.preferences.touch_layout {
+        NavBar { pitch: TOUCH_NAV_PITCH, centred_on_view: true }
+    } else {
+        NavBar { pitch: NAV_PITCH, centred_on_view: false }
+    }
 }
 
 impl Layout {
     /// A mouse layout over the whole viewport (tests).
     #[cfg(test)]
     pub fn new(viewport: Rect, docks: &[Rect], scale: f32, style: crate::prefs::NavigatorStyle) -> Self {
-        Self::sized(viewport, viewport, docks, scale, style, NAV_PITCH)
+        Self::sized(viewport, viewport, docks, scale, style, NavBar { pitch: NAV_PITCH, centred_on_view: false })
     }
 
-    /// The layout of `viewport` with the model drawn in `content`, around `docks`, the navigation
-    /// bar's buttons `nav_pitch` points apart ([`nav_pitch`]: larger for fingers).
-    pub fn sized(viewport: Rect, content: Rect, docks: &[Rect], scale: f32, style: crate::prefs::NavigatorStyle, nav_pitch: f32) -> Self {
-        let pitch = if nav_pitch.is_finite() && nav_pitch > 0.0 { nav_pitch } else { NAV_PITCH };
+    /// The layout of `viewport` with the model drawn in `content`, around `docks`, with the
+    /// navigation bar `nav` ([`nav_bar`]: larger and centred on the view for fingers).
+    pub fn sized(viewport: Rect, content: Rect, docks: &[Rect], scale: f32, style: crate::prefs::NavigatorStyle, nav: NavBar) -> Self {
+        let pitch = if nav.pitch.is_finite() && nav.pitch > 0.0 { nav.pitch } else { NAV_PITCH };
         let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         let mut obstacles: Vec<_> = docks.iter().take(14).copied().filter(|r| r.is_finite()).map(|r| r.expand(4.0)).collect();
         // Navigation is anchored to the viewport, never to transient dialog space.
@@ -77,7 +97,15 @@ impl Layout {
         let columns = ((nav_space.width() - 10.0) / pitch).floor().clamp(1.0, 10.0);
         let nav_height = (10.0 / columns).ceil() * pitch;
         let navigation = if nav_space.width() >= columns * pitch + 10.0 && nav_space.height() >= nav_height + 7.0 {
-            Rect::from_center_size(pos2(nav_space.center().x, nav_space.bottom() - nav_height * 0.5 - 7.0), vec2(columns * pitch + 10.0, nav_height))
+            let width = columns * pitch + 10.0;
+            // On the view's centre line when asked and the room beside the panels allows it,
+            // else as near to it as that room allows.
+            let x = if nav.centred_on_view {
+                viewport.center().x.clamp(nav_space.left() + width * 0.5, nav_space.right() - width * 0.5)
+            } else {
+                nav_space.center().x
+            };
+            Rect::from_center_size(pos2(x, nav_space.bottom() - nav_height * 0.5 - 7.0), vec2(width, nav_height))
         } else {
             Rect::NOTHING
         };

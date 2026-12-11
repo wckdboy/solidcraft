@@ -352,3 +352,27 @@ fn floating_fit_uses_the_measured_browser_and_history_cards_at_each_size() {
         }
     }
 }
+
+/// With the touch layout the navigation bar is centred on the whole view, as on a tablet, even
+/// with a panel down one side; a panel too wide for that pushes it just clear. A mouse layout
+/// keeps it centred in the room beside the panel.
+#[test]
+fn the_touch_navigation_bar_is_centred_on_the_view_unless_a_panel_is_in_the_way() {
+    let vp = Rect::from_min_size(pos2(0.0, 0.0), vec2(1146.0, 860.0));
+    let touch = NavBar { pitch: TOUCH_NAV_PITCH, centred_on_view: true };
+    let mouse = NavBar { pitch: NAV_PITCH, centred_on_view: false };
+    let style = crate::prefs::NavigatorStyle::Axes;
+    // A Browser card down the left, 220 points wide.
+    let beside = Rect::from_min_max(pos2(220.0, 0.0), vp.max);
+    let l = Layout::sized(vp, beside, &[], 1.0, style, touch);
+    assert_eq!(l.navigation.center().x, vp.center().x, "centred on the view: {:?}", l.navigation);
+    assert!(beside.contains_rect(l.navigation), "and clear of the card");
+    // A card so wide the centred bar would run under it: just clear of it instead.
+    let narrow = Rect::from_min_max(pos2(500.0, 0.0), vp.max);
+    let l = Layout::sized(vp, narrow, &[], 1.0, style, touch);
+    assert!(narrow.contains_rect(l.navigation), "{:?} within {narrow:?}", l.navigation);
+    assert_eq!(l.navigation.left(), narrow.left(), "pushed only as far as it must go");
+    // The mouse layout: centred beside the card, as before.
+    let l = Layout::sized(vp, beside, &[], 1.0, style, mouse);
+    assert_eq!(l.navigation.center().x, beside.center().x);
+}
