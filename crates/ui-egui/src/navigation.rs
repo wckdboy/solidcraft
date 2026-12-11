@@ -535,9 +535,28 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
             }
         }
     }
+    // A finger that lets go of an orbit while still moving leaves the model turning, slowing
+    // to a stop, as touch CAD apps do; the pivot stays the drag's.
+    if primary_released && app.finger_pointer && caps.orbit && app.viewport.nav.is_none() && app.viewport.primary_nav == Some(NavMode::Orbit) {
+        let velocity = ui.input(|i| i.pointer.velocity());
+        if velocity.length() >= COAST_START {
+            app.viewport.coast = Some(Coast { velocity, pivot: app.viewport.orbit_pivot });
+        }
+    }
     if !dragging && motion.is_none() {
         app.viewport.orbit_pivot = None;
         app.viewport.orbit_from = None;
+    }
+    if let Some(coast) = app.viewport.coast {
+        let (pressed, key, dt) = ui.input(|i| {
+            (i.pointer.any_pressed(), i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })), i.stable_dt)
+        });
+        // Any other touch, key or navigation stops it.
+        let stop = pressed || key || dragging || motion.is_some() || !caps.orbit || pinch != 1.0 || pan != egui::Vec2::ZERO || scroll != 0.0;
+        app.viewport.coast = if stop { None } else { coast.step(app, rect, dt.min(0.1)) };
+        if app.viewport.coast.is_some() {
+            ui.ctx().request_repaint();
+        }
     }
     if app.viewport.spin {
         // A click on the navigation bar (its own button) is not a stop.
@@ -750,6 +769,35 @@ pub fn orbit(app: &mut SolveApp, rect: egui::Rect, dx: f64, dy: f64, press: Opti
         None => app.cam.orbit(dx, dy),
     }
     app.viewport.orbit_from = Some(OrbitFrom { dx, dy, last: app.cam, ..from });
+}
+
+/// How fast (points a second) a finger must be moving when it lets go of an orbit to flick it.
+const COAST_START: f32 = 250.0;
+/// Below this the flick has stopped.
+const COAST_STOP: f32 = 20.0;
+/// How quickly a flick slows: its speed falls by e every 1/COAST_FRICTION seconds.
+const COAST_FRICTION: f32 = 4.0;
+
+/// A flicked orbit: its speed (points a second, as a drag would move) and the pivot it turns
+/// around (`None`: the view's centre).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coast {
+    velocity: egui::Vec2,
+    pivot: Option<Vec3>,
+}
+
+impl Coast {
+    /// Turn the view by `dt` seconds of the flick; what is left of it, if it hasn't stopped.
+    fn step(self, app: &mut SolveApp, rect: Rect, dt: f32) -> Option<Coast> {
+        let d = self.velocity * dt;
+        app.cancel_view_animation();
+        match self.pivot {
+            Some(p) => orbit_about(app, rect, f64::from(d.x), f64::from(d.y), p),
+            None => orbit_camera(app, f64::from(d.x), f64::from(d.y)),
+        }
+        let velocity = self.velocity * (-COAST_FRICTION * dt).exp();
+        (velocity.length() >= COAST_STOP).then_some(Coast { velocity, ..self })
+    }
 }
 
 /// An orbit drag so far: the camera it began with, the pointer's total motion since, the pivot
