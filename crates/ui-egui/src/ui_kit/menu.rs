@@ -243,16 +243,21 @@ pub(crate) fn workspace_menu(ui: &mut egui::Ui, items: &[Item], key_row: Option<
         ui.add_space(t.space_8);
         egui::ScrollArea::vertical().id_salt("workspace_menu_rows").max_height((height - 116.0).max(60.0)).show(ui, |ui| {
             for (k, item) in items.iter().enumerate() {
+                // A host's workspace (Services::host_workspaces) brings its own description.
+                let hosted = item.id == "ui.workspace.host";
+                let own = item.params.as_ref().and_then(|p| p.get("description")).and_then(serde_json::Value::as_str).map(str::to_owned);
+                let slug_of = |label: &str| label.to_lowercase().replace(' ', "-");
                 let (slug, description, tabs) = match item.label.as_str() {
-                    "Design" => ("design", "ui.workspace_design_description", Some("ui.workspace_design_tabs")),
-                    "Render" => ("render", "ui.workspace_render_description", Some("ui.workspace_render_tabs")),
-                    "Animation" => ("animation", "ui.workspace_animation_description", None),
-                    "Simulation" => ("simulation", "ui.workspace_simulation_description", None),
-                    "Manufacture" => ("manufacture", "ui.workspace_manufacture_description", None),
-                    "Drawing" => ("drawing", "ui.workspace_drawing_description", None),
+                    "Design" => ("design".to_string(), "ui.workspace_design_description", Some("ui.workspace_design_tabs")),
+                    "Render" => ("render".to_string(), "ui.workspace_render_description", Some("ui.workspace_render_tabs")),
+                    "Animation" => ("animation".to_string(), "ui.workspace_animation_description", None),
+                    "Simulation" => ("simulation".to_string(), "ui.workspace_simulation_description", None),
+                    "Manufacture" => ("manufacture".to_string(), "ui.workspace_manufacture_description", None),
+                    "Drawing" => ("drawing".to_string(), "ui.workspace_drawing_description", None),
+                    _ if hosted => (slug_of(&item.label), "", None),
                     _ => continue,
                 };
-                let planned = tabs.is_none();
+                let planned = !hosted && tabs.is_none();
                 let current = item.shortcut == "current";
                 let (accent, soft) = if !planned && slug == "render" {
                     (t.render_fill, t.render_soft)
@@ -318,7 +323,7 @@ pub(crate) fn workspace_menu(ui: &mut egui::Ui, items: &[Item], key_row: Option<
                     let galley = ui.painter().layout_job(job);
                     ui.painter().galley(pos2(x, y), galley, text);
                 };
-                line(crate::i18n::tr(description).to_string(), r.top() + 29.0);
+                line(own.clone().unwrap_or_else(|| crate::i18n::tr(description).to_string()), r.top() + 29.0);
                 if let Some(tabs) = tabs {
                     // Translate each tab even when this composed message falls back to English.
                     let labels = crate::i18n::tr(tabs).split('·').map(|label| crate::i18n::tr_label(label.trim())).collect::<Vec<_>>().join(" · ");

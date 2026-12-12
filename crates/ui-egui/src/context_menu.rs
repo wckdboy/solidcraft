@@ -377,7 +377,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
             let free = app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy();
             let host_row = |w: &crate::HostWorkspace| {
                 act("ui.workspace.host", &w.name, &w.icon)
-                    .with(json!({"workspace": format!("host:{}", w.id)}))
+                    .with(json!({"workspace": format!("host:{}", w.id), "description": w.description}))
                     .key(if hosted.as_deref() == Some(w.id.as_str()) { "current" } else { "" })
                     .on(free)
             };
@@ -2118,7 +2118,12 @@ mod workspace_menu_tests {
     fn host_workspaces_open_over_design() {
         let mut h = Harness::new();
         h.call("ui.resize", json!({"width":1200,"height":1000}));
-        let ws = |id: &str, name: &str| crate::HostWorkspace { id: id.into(), name: name.into(), icon: String::new(), description: String::new() };
+        let ws = |id: &str, name: &str| crate::HostWorkspace {
+            id: id.into(),
+            name: name.into(),
+            icon: String::new(),
+            description: format!("{name} here"),
+        };
         h.app.services.host_workspaces = vec![ws("sim", "Simulation"), ws("cfd", "Wind Tunnel")];
         let rows = items(&h.app, &Target::Workspace);
         let labels: Vec<&str> = rows.iter().map(|i| i.label.as_str()).collect();
@@ -2126,6 +2131,11 @@ mod workspace_menu_tests {
         assert!(rows.iter().find(|i| i.label == "Simulation").unwrap().enabled);
         assert!(!rows.iter().find(|i| i.label == "Drawing").unwrap().enabled, "no host workspace of that name: still planned");
         h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+        // The menu shows a row for every host workspace, a new one included.
+        h.step(&json!({"click":{"handle":"ribbon:workspace"}})).unwrap();
+        assert!(rect_of("workspace:menu:wind-tunnel").is_some(), "the host's own workspace has a row");
+        h.step(&json!({"click":{"handle":"workspace:menu:wind-tunnel"}})).unwrap();
+        assert_eq!(h.app.ui.host_workspace.as_deref(), Some("cfd"));
         crate::render_workspace::enter(&mut h.app, true).unwrap();
         h.step(&json!({"click":{"handle":"ribbon:workspace"}})).unwrap();
         h.step(&json!({"click":{"handle":"workspace:menu:simulation"}})).unwrap();
