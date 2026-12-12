@@ -361,15 +361,35 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::Toolbar => crate::toolbar_custom::toolbar_items(app),
         Target::Workspace => {
             let rendering = crate::render_workspace::active(app);
+            let hosted = app.ui.host_workspace.clone();
+            let design_current = !rendering && hosted.is_none();
             let mut v = vec![
-                act("ui.workspace.design", "Design", "ws_design").with(json!({"workspace":"design"})).key(if rendering { "" } else { "current" }),
+                act("ui.workspace.design", "Design", "ws_design").with(json!({"workspace":"design"})).key(if design_current {
+                    "current"
+                } else {
+                    ""
+                }),
                 act("ui.workspace.render", "Render", "ws_render")
                     .with(json!({"workspace":"render"}))
                     .key(if rendering { "current" } else { "" })
                     .on(app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy()),
             ];
+            let free = app.session.active_sketch.is_none() && app.tool.is_none() && app.dialog.is_none() && !app.file_load.busy();
+            let host_row = |w: &crate::HostWorkspace| {
+                act("ui.workspace.host", &w.name, &w.icon)
+                    .with(json!({"workspace": format!("host:{}", w.id)}))
+                    .key(if hosted.as_deref() == Some(w.id.as_str()) { "current" } else { "" })
+                    .on(free)
+            };
+            let hosts = &app.services.host_workspaces;
             for (w, icon) in [("Animation", "ws_animate"), ("Simulation", ""), ("Manufacture", ""), ("Drawing", "ws_drawing")] {
-                v.push(act("ui.workspace", w, icon).key("coming later").on(false));
+                match hosts.iter().find(|h| h.name.eq_ignore_ascii_case(w)) {
+                    Some(h) => v.push(host_row(h)),
+                    None => v.push(act("ui.workspace", w, icon).key("coming later").on(false)),
+                }
+            }
+            for h in hosts.iter().filter(|h| !["animation", "simulation", "manufacture", "drawing"].contains(&h.name.to_ascii_lowercase().as_str())) {
+                v.push(host_row(h));
             }
             v
         }
@@ -1174,11 +1194,14 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         "ui.toolbarPin" | "ui.toolbarRemove" | "ui.toolbarReset" | "ui.toolbarCustomize" | "ui.shortcutPin" => {
             crate::toolbar_custom::run(app, &item.id, &p)
         }
-        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" => {
-            if let Some(workspace) = p.get("workspace").and_then(Value::as_str)
-                && let Err(e) = crate::render_workspace::enter(app, workspace == "render")
-            {
-                app.set_status(e, true);
+        "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.host" => {
+            if let Some(workspace) = p.get("workspace").and_then(Value::as_str) {
+                let host = workspace.strip_prefix("host:").filter(|id| app.services.host_workspaces.iter().any(|w| w.id == *id)).map(str::to_owned);
+                match crate::render_workspace::enter(app, workspace == "render") {
+                    // A host workspace sits over Design: Render is left for it.
+                    Ok(()) => app.ui.host_workspace = host,
+                    Err(e) => app.set_status(e, true),
+                }
             }
         }
         "ui.findJoint" => {
@@ -2087,6 +2110,36 @@ mod workspace_menu_tests {
             .collect();
         assert_eq!(titles.len(), 1, "workspace titles must never be drawn twice");
         assert_eq!(titles[0].galley.job.sections[0].format.font_id, crate::fonts::semibold(14.0));
+    }
+
+    /// A host's workspace takes its planned row (enabled) or joins the list; choosing it opens
+    /// it over Design (leaving Render), the ribbon says so, and Design or Render closes it.
+    #[test]
+    fn host_workspaces_open_over_design() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1200,"height":1000}));
+        let ws = |id: &str, name: &str| crate::HostWorkspace { id: id.into(), name: name.into(), icon: String::new(), description: String::new() };
+        h.app.services.host_workspaces = vec![ws("sim", "Simulation"), ws("cfd", "Wind Tunnel")];
+        let rows = items(&h.app, &Target::Workspace);
+        let labels: Vec<&str> = rows.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Design", "Render", "Animation", "Simulation", "Manufacture", "Drawing", "Wind Tunnel"]);
+        assert!(rows.iter().find(|i| i.label == "Simulation").unwrap().enabled);
+        assert!(!rows.iter().find(|i| i.label == "Drawing").unwrap().enabled, "no host workspace of that name: still planned");
+        h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+        crate::render_workspace::enter(&mut h.app, true).unwrap();
+        h.step(&json!({"click":{"handle":"ribbon:workspace"}})).unwrap();
+        h.step(&json!({"click":{"handle":"workspace:menu:simulation"}})).unwrap();
+        assert_eq!(h.app.ui.host_workspace.as_deref(), Some("sim"));
+        assert!(!crate::render_workspace::active(&h.app), "Render is left for it");
+        assert_eq!(items(&h.app, &Target::Workspace).iter().find(|i| i.label == "Simulation").unwrap().shortcut, "current");
+        h.step(&json!({"click":{"handle":"ribbon:workspace"}})).unwrap();
+        h.step(&json!({"click":{"handle":"workspace:menu:design"}})).unwrap();
+        assert_eq!(h.app.ui.host_workspace, None);
+        h.app.ui.host_workspace = Some("sim".into());
+        crate::render_workspace::enter(&mut h.app, true).unwrap();
+        let p = json!({"workspace":"render"});
+        run_item(&mut h.app, &act("ui.workspace.render", "Render", "").with(p), egui::Pos2::ZERO);
+        assert_eq!(h.app.ui.host_workspace, None, "Render closes it");
     }
 
     #[test]

@@ -1006,7 +1006,12 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             painter.line_segment([ws.right_top(), ws.right_bottom()], Stroke::new(1.0, t.border));
         }
         let render = crate::render_workspace::active(app);
-        let workspace_icon = if render { "ws_render" } else { "ws_design" };
+        let hosted = app.ui.host_workspace.as_ref().and_then(|id| app.services.host_workspaces.iter().find(|w| &w.id == id)).cloned();
+        let workspace_icon = match &hosted {
+            Some(w) if !w.icon.is_empty() => w.icon.as_str(),
+            _ if render => "ws_render",
+            _ => "ws_design",
+        };
         icons::paint_icon(
             &painter,
             Rect::from_center_size(pos2(ws.center().x, ws.top() + if labels { 39.0 } else { 25.0 }), vec2(30.0, 30.0)),
@@ -1016,7 +1021,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         ribbon_text(
             ui,
             pos2(ws.center().x, ws.top() + if labels { 69.0 } else { 50.0 }),
-            app.tr(if render { "ui.render" } else { "ui.design" }),
+            &hosted.as_ref().map_or_else(|| app.tr(if render { "ui.render" } else { "ui.design" }).to_string(), |w| w.name.clone()),
             t.font_button,
             t.text,
             true,

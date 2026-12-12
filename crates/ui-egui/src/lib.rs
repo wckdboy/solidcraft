@@ -267,6 +267,9 @@ pub struct UiState {
     /// Last contextual body/sketch, only used to select on entry.
     #[serde(skip)]
     pub ribbon_context: Option<String>,
+    /// The host workspace open (its id), over the Design workspace; `None` in Design or Render.
+    #[serde(skip)]
+    pub host_workspace: Option<String>,
     pub show_browser: bool,
     pub show_timeline: bool,
     pub show_grid: bool,
@@ -302,6 +305,7 @@ impl Default for UiState {
             layout: Default::default(),
             tab: "MODEL".into(),
             ribbon_context: None,
+            host_workspace: None,
             show_browser: true,
             show_timeline: true,
             show_grid: true,
@@ -360,10 +364,27 @@ pub struct Services {
     pub agent_http: Option<agent_chat::backend::HttpFn>,
     /// The system keychain, for API agents' keys; None: keys can't be stored.
     pub secrets: Option<std::sync::Arc<dyn agent_chat::backend::Secrets>>,
+    /// A host's own workspaces (Trigon's Simulation and Drawing): they take the place of the
+    /// switcher's planned rows of the same name, or join the list. In one, the Design viewport
+    /// shows and the host draws its own panels ([`UiState::host_workspace`]).
+    pub host_workspaces: Vec<HostWorkspace>,
     /// A host's own looks over the design's in the Render workspace's preview (Trigon's
     /// materials): changes the product scene the preview draws. The host calls
     /// `render_workspace::invalidate_scene` when its looks change. None: the design's looks.
     pub product_looks: Option<Box<dyn Fn(&mut solidcraft_engine::render::ProductScene)>>,
+}
+
+/// A workspace a host adds to the switcher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostWorkspace {
+    /// Stable id, kept in [`UiState::host_workspace`] while it is open.
+    pub id: String,
+    /// Its name in the switcher and on the ribbon.
+    pub name: String,
+    /// An icon id (see `icon_svg`); empty for none.
+    pub icon: String,
+    /// One line under its name in the switcher.
+    pub description: String,
 }
 
 pub struct SolveApp {
