@@ -1923,6 +1923,10 @@ impl Renderer {
         let res = self;
         let cb = frame;
         if cb.product {
+            // The product preview is drawn directly: a Design frame's supersampled picture must
+            // not be blitted in its place (on a device with order-independent transparency the
+            // Design viewport always draws through it, so the preview showed the Design view).
+            res.ss_ready = false;
             res.product.take(device, cb.key, &cb.slot, None);
             res.product.sort_glass(queue, cb.back);
             queue.write_buffer(&res.uniform, 0, &uniform_bytes(cb, cb.size_px[0], cb.size_px[1], res.linear_out, res.target.reversed_depth()));
@@ -2565,6 +2569,47 @@ mod glass_tests {
         let scene = 524_434_680usize;
         assert_eq!(scene.div_ceil(buffer_chunk(TRI_SIZE, limit)), 2);
         assert!(buffer_chunk(TRI_SIZE, 1) >= TRI_SIZE * 6, "a tiny limit still holds one unit");
+    }
+
+    /// A product frame after a supersampled Design frame draws the product, not the Design
+    /// frame's picture (the Render preview on iPad showed the Design view whatever it was given).
+    #[test]
+    fn a_product_frame_does_not_blit_the_design_picture() {
+        let Some((_, device, queue)) = crate::open_headless().ok() else { return };
+        let depth = crate::depth_format(&device, true);
+        let mut r = Renderer::new(&device, GpuTarget { format: wgpu::TextureFormat::Rgba8Unorm, depth: Some(depth), samples: 1, tess: false }, None);
+        let none = || Arc::new(Mutex::new(None));
+        let frame = |product: bool, ssaa: f32| Frame {
+            product,
+            key: 1,
+            slot: Arc::new(Mutex::new(Some(GpuScene::default()))),
+            sketch_key: 0,
+            sketch_slot: none(),
+            hl_key: 0,
+            hl_slot: none(),
+            pv_key: 0,
+            pv_slot: none(),
+            pv_hide: false,
+            view_proj: [[0.1, 0.0, 0.0, 0.0], [0.0, 0.1, 0.0, 0.0], [0.0, 0.0, -0.01, 0.0], [0.0, 0.0, 0.5, 1.0]],
+            back: [0.0, 0.0, 1.0],
+            size_px: [64.0; 2],
+            clip: [0.0; 4],
+            cap: [0.0; 4],
+            images: Vec::new(),
+            analysis: [0.0; 8],
+            analysis_colors: [0.0; 36],
+            access: None,
+            outline: false,
+            eye: [0.0, 0.0, 100.0, 0.0],
+            ao_radius: 0.0,
+            ssaa,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        r.prepare(&device, &queue, &mut encoder, &frame(false, 2.0));
+        assert!(r.ss_ready, "the Design frame drew supersampled");
+        r.prepare(&device, &queue, &mut encoder, &frame(true, 1.0));
+        assert!(!r.ss_ready, "the product frame is drawn, not the Design picture");
+        queue.submit([encoder.finish()]);
     }
 
     /// The middle pixel of `scene` drawn looking down -Z (x, y in -10..10) into a 64 × 64 frame,
